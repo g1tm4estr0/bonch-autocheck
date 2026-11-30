@@ -4,7 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" id="metaThemeColor" content="#ffffff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Pulse" />
+  <link rel="manifest" href="./pwa/manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./pwa/icons/apple-touch-icon.png" />
   <title>Pulse — Автоотметка</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -450,20 +454,21 @@
   </div>
 
 
-  <script src="./js/01-config.js"></script>
-  <script src="./js/02-state.js"></script>
-  <script src="./js/03-utils.js"></script>
-  <script src="./js/04-bridge.js"></script>
-  <script src="./js/05-notes.js"></script>
-  <script src="./js/06-ui.js"></script>
-  <script src="./js/07-tab-today.js"></script>
-  <script src="./js/08-tab-schedule.js"></script>
-  <script src="./js/09-tab-messages.js"></script>
-  <script src="./js/10-deadlines.js"></script>
-  <script src="./js/11-tab-diary.js"></script>
-  <script src="./js/12-tab-settings.js"></script>
-  <script src="./js/13-navigation.js"></script>
-  <script src="./js/14-onboarding.js"></script>
-  <script src="./js/15-app.js"></script>
+  <script type="module" src="./runtime/bridge.js"></script>
+  <script defer src="./js/01-config.js"></script>
+  <script defer src="./js/02-state.js"></script>
+  <script defer src="./js/03-utils.js"></script>
+  <script defer src="./js/04-bridge.js"></script>
+  <script defer src="./js/05-notes.js"></script>
+  <script defer src="./js/06-ui.js"></script>
+  <script defer src="./js/07-tab-today.js"></script>
+  <script defer src="./js/08-tab-schedule.js"></script>
+  <script defer src="./js/09-tab-messages.js"></script>
+  <script defer src="./js/10-deadlines.js"></script>
+  <script defer src="./js/11-tab-diary.js"></script>
+  <script defer src="./js/12-tab-settings.js"></script>
+  <script defer src="./js/13-navigation.js"></script>
+  <script defer src="./js/14-onboarding.js"></script>
+  <script defer src="./js/15-app.js"></script>
 </body>
 </html>

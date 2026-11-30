@@ -190,7 +190,7 @@ function renderToday() {
   if (todayStandaloneDls.length) {
     html += `
       <div class="section-label">
-        <span>Дедлайны сегодня</span>
+        <span>Дедлайны</span>
         <span class="tabular">${todayStandaloneDls.length}</span>
       </div>
       <div class="dl-list" style="margin-bottom:14px;">
@@ -205,7 +205,6 @@ function renderToday() {
               <div class="dl-card-inner">
                 <div class="dl-top">
                   <div class="dl-title">${escapeHtml(dl.title)}</div>
-                  <span class="badge ${info.badgeCls} tabular">${escapeHtml(info.label)}</span>
                 </div>
                 ${dl.details ? `<div class="dl-desc-preview">${escapeHtml(dl.details)}</div>` : ''}
                 <div class="dl-meta-row" style="margin-bottom:0;">
@@ -296,7 +295,6 @@ function renderToday() {
                   <span class="sched-dl-strip-title">${escapeHtml(dl.title)}</span>
                   ${tasks.length ? `<span class="badge tabular" style="font-size:10.5px;padding:2px 7px;">✓ ${doneCnt}/${tasks.length}</span>` : ''}
                 </div>
-                <span class="badge ${info.badgeCls} tabular" style="font-size:10.5px;padding:2px 8px;">${escapeHtml(info.label)}</span>
               </div>
             `;
           }).join('')}</div>`

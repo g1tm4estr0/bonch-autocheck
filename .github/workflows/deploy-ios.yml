@@ -5,6 +5,8 @@ on:
     branches: ["main"]
     paths:
       - "assets/index.html"
+      - "assets/css/**"
+      - "assets/js/**"
       - "ios-web/**"
       - ".github/workflows/deploy-ios.yml"
   workflow_dispatch:
@@ -43,6 +45,8 @@ jobs:
           if site.exists():
               shutil.rmtree(site)
           shutil.copytree(root / "ios-web", site)
+          shutil.copytree(root / "assets" / "css", site / "css")
+          shutil.copytree(root / "assets" / "js", site / "js")
 
           # Инжектим PWA-теги и подключение runtime/bridge.js в копию assets/index.html
           src_html = (root / "assets" / "index.html").read_text(encoding="utf-8")
@@ -66,6 +70,8 @@ jobs:
               raise RuntimeError("assets/index.html does not contain </head>")
 
           out_html = src_html.replace("</head>", ios_head_snippet, 1)
+          # Делаем модульные скрипты deferred, чтобы runtime/bridge.js выполнился строго до 01-config.js
+          out_html = out_html.replace('<script src="./js/', '<script defer src="./js/')
           (site / "index.html").write_text(out_html, encoding="utf-8")
 
           # Обновляем версию кэша в Service Worker по хэшу коммита

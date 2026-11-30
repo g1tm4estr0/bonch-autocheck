@@ -5,10 +5,22 @@ const LS_DAY_NOTES_KEY = 'pulse_ios_day_notes_v1';
 
 const DEFAULTS = {
   profile: { loggedIn: false, fio: '', fullName: '', name: '', group: '', email: '' },
-  config: { autoDelay: 'random', antiKick: true, themeMode: 'light', daemonEnabled: false },
+  session: { cookies: '', login: '', pass: '' },
+  customProxyUrl: '',
+  config: {
+    autoDelay: 'random',
+    interval: '1',
+    autoUpdateHours: '2',
+    antiKick: true,
+    themeMode: 'light',
+    daemonEnabled: false
+  },
   smartRules: {},
   groupChoices: {},       // { "Предмет": ["Преподаватель 1", "Преподаватель 2"] }
   dayNotes: {},           // { "DD.MM.YYYY": [...] }
+  subjectNotes: {},       // { "normalizedSubject": "текст" }
+  deadlines: [],          // [{ id, title, details, dueDate, ... }]
+  todayCheckins: {},      // { "DD.MM.YYYY|HH:MM": { dateStr, startTime, time, by } }
   messageTeachers: [],    // [{ id, name }]
   messageBodiesCache: {}, // { "<serverId>": rawBodyOrJson }
   serverWarning: '',
@@ -18,7 +30,20 @@ const DEFAULTS = {
   groupFiles: [],
   diary: [],
   logs: [],
-  mtimes: { profile: 0, cat: 0, days: 0, messages: 0, files: 0, diary: 0, teachers: 0, lastSyncAt: 0 },
+  mtimes: {
+    profile: 0,
+    cat: 0,
+    days: 0,
+    messages: 0,
+    files: 0,
+    diary: 0,
+    teachers: 0,
+    teachersSyncedAt: 0,
+    notes: 0,
+    subjectNotes: 0,
+    deadlines: 0,
+    lastSyncAt: 0
+  },
   updateInfo: null
 };
 
@@ -141,6 +166,8 @@ export function appendLog(message) {
 
 export function clearAccountData() {
   setSync('profile', clone(DEFAULTS.profile));
+  setSync('session', clone(DEFAULTS.session));
+  setSync('todayCheckins', {});
   setSync('catalog', []);
   setSync('semesterDays', []);
   setSync('messages', []);
@@ -150,5 +177,16 @@ export function clearAccountData() {
   setSync('messageBodiesCache', {});
   setSync('serverWarning', '');
   const now = Date.now();
-  setSync('mtimes', { profile: now, cat: now, days: now, messages: now, files: now, diary: now, teachers: now, lastSyncAt: 0 });
+  const prevM = getSync('mtimes', DEFAULTS.mtimes);
+  setSync('mtimes', Object.assign({}, prevM, {
+    profile: now,
+    cat: now,
+    days: now,
+    messages: now,
+    files: now,
+    diary: now,
+    teachers: now,
+    teachersSyncedAt: 0,
+    lastSyncAt: 0
+  }));
 }

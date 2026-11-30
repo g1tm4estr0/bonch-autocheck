@@ -64,7 +64,28 @@ export function applySyncPayload(payload) {
     setSync('serverWarning', '');
   }
 
-  if (payload.profile && typeof payload.profile === 'object') {
+  const html = payload.html || {};
+
+  // Извлекаем ФИО и группу из HTML кабинета, если он пришёл от прокси
+  if (html.cabinet) {
+    const doc = new DOMParser().parseFromString(html.cabinet, 'text/html');
+    const text = (doc.body ? doc.body.textContent || '' : '').replace(/\s+/g, ' ');
+    const fioMatch = text.match(/([А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+)/);
+    const groupMatch = text.match(/\b([А-ЯЁ]{2,6}-\d{2,4}[а-яё]?)\b/);
+    const prev = getSync('profile', {});
+    const fio = (payload.profile && (payload.profile.fio || payload.profile.fullName)) || (fioMatch ? fioMatch[1] : prev.fio || '');
+    const group = (payload.profile && payload.profile.group) || (groupMatch ? groupMatch[1] : prev.group || '');
+    setSync('profile', {
+      loggedIn: true,
+      fio,
+      fullName: fio,
+      name: fio || prev.name || 'Аккаунт ЛК СПбГУТ',
+      group,
+      email: (payload.profile && payload.profile.email) || prev.email || ''
+    });
+    touchMtime('profile');
+    updated.push('профиль');
+  } else if (payload.profile && typeof payload.profile === 'object') {
     const prev = getSync('profile', {});
     const merged = {
       loggedIn: payload.profile.loggedIn !== false,
@@ -79,8 +100,11 @@ export function applySyncPayload(payload) {
     updated.push('профиль');
   }
 
-  const html = payload.html || {};
-  const checkins = Array.isArray(payload.checkins) ? payload.checkins : [];
+  // Объединяем переданные отметки с локально сохранёнными отметками за сегодня
+  const savedTodayMap = getSync('todayCheckins', {});
+  const persistedCheckins = Object.values(savedTodayMap && typeof savedTodayMap === 'object' ? savedTodayMap : {});
+  const incomingCheckins = Array.isArray(payload.checkins) ? payload.checkins : [];
+  const checkins = persistedCheckins.concat(incomingCheckins);
   const groupChoices = getSync('groupChoices', {});
 
   if (html.schedule || (Array.isArray(html.scheduleWeeks) && html.scheduleWeeks.length)) {
@@ -125,9 +149,11 @@ export function applySyncPayload(payload) {
     setSync('messageBodiesCache', bodiesCache);
   }
 
-  if (html.messages) {
+  const msgInHtml = html.messagesIn || html.messages || '';
+  const msgOutHtml = html.messagesOut || '';
+  if (msgInHtml || msgOutHtml) {
     const prevMsgs = getSync('messages', []);
-    const messages = parseMessagesHtml(html.messages, bodiesCache, prevMsgs);
+    const messages = parseMessagesHtml(msgInHtml, bodiesCache, prevMsgs, msgOutHtml);
     setSync('messages', messages);
     touchMtime('messages');
     updated.push(`сообщения (${messages.length})`);
@@ -142,7 +168,9 @@ export function applySyncPayload(payload) {
     const teachers = parseMessageTeachersHtml(html.messageCreate);
     if (teachers.length) {
       setSync('messageTeachers', teachers);
-      touchMtime('teachers');
+      const m = touchMtime('teachers');
+      m.teachersSyncedAt = Date.now();
+      setSync('mtimes', m);
       updated.push(`преподаватели (${teachers.length})`);
     }
   } else if (Array.isArray(payload.messageTeachers)) {

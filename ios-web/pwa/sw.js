@@ -44,7 +44,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isCodeOrData = /\.(html|js|json)$/i.test(url.pathname) || url.pathname.endsWith('/');
+  const isCodeOrData = /\.(html|css|js|json)$/i.test(url.pathname) || url.pathname.endsWith('/');
 
   if (isCodeOrData) {
     // Network-First: хотфиксы парсеров и config.json подтягиваются сразу при наличии сети

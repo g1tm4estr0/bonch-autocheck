@@ -14,19 +14,33 @@ function cleanSenderName(raw) {
 
 /**
  * Приводит даты вида "25-11-2026 19:51:54" или "25-11-2026" к "25.11.2026 19:51" / "25.11.2026"
+ * и вычисляет точный timestamp (ms) для сортировки.
  */
 function normalizeDateDashToDot(raw) {
   const s = String(raw || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!s) return { full: '', dateOnly: '', time: '' };
+  if (!s) return { full: '', dateOnly: '', time: '', ts: 0 };
 
   const mDate = s.match(/(\d{2})[-.](\d{2})[-.](\d{4})/);
-  const mTime = s.match(/(\d{1,2}:\d{2})(?::\d{2})?/);
+  const mTime = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   const dateOnly = mDate ? `${mDate[1]}.${mDate[2]}.${mDate[3]}` : '';
-  const time = mTime ? mTime[1] : '';
+  const time = mTime ? `${mTime[1].padStart(2, '0')}:${mTime[2]}` : '';
 
-  if (dateOnly && time) return { full: `${dateOnly} ${time}`, dateOnly, time };
-  if (dateOnly) return { full: dateOnly, dateOnly, time: '' };
-  return { full: s, dateOnly: '', time };
+  let ts = 0;
+  if (mDate) {
+    const dt = new Date(
+      parseInt(mDate[3], 10),
+      parseInt(mDate[2], 10) - 1,
+      parseInt(mDate[1], 10),
+      mTime ? parseInt(mTime[1], 10) : 0,
+      mTime ? parseInt(mTime[2], 10) : 0,
+      mTime && mTime[3] ? parseInt(mTime[3], 10) : 0
+    );
+    if (!Number.isNaN(dt.getTime())) ts = dt.getTime();
+  }
+
+  if (dateOnly && time) return { full: `${dateOnly} ${time}`, dateOnly, time, ts };
+  if (dateOnly) return { full: dateOnly, dateOnly, time: '', ts };
+  return { full: s, dateOnly: '', time: '', ts: 0 };
 }
 
 function resolveUrl(href) {
@@ -125,71 +139,100 @@ function parseSendtoResponse(rawBody) {
   return htmlFragmentToTextAndAttachments(String(rawBody));
 }
 
-export function parseMessagesHtml(html, messageBodies = {}, prevMessages = []) {
-  if (!html) return [];
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+function normalizeSenderKey(name) {
+  return String(name || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+}
 
-  const prevBySender = new Map();
+export function parseMessagesHtml(html, messageBodies = {}, prevMessages = [], outHtml = '') {
+  if (!html && !outHtml) return [];
+
+  const prevByKey = new Map();
   (Array.isArray(prevMessages) ? prevMessages : []).forEach((m) => {
-    if (m && m.sender) prevBySender.set(m.sender, m);
+    if (m && m.sender) prevByKey.set(normalizeSenderKey(m.sender), m);
   });
 
-  const rows = Array.from(doc.querySelectorAll('tr[id^="tr_"]'));
-  const threadsBySender = new Map();
+  const threadsByKey = new Map();
+  const seenMsgIds = new Set();
 
-  rows.forEach((tr) => {
-    const idMatch = (tr.id || '').match(/^tr_(\d+)/);
-    if (!idMatch) return;
-    const msgId = idMatch[1];
-    const tds = Array.from(tr.querySelectorAll('td'));
-    if (tds.length < 3) return;
+  function ingestTable(rawHtml, direction) {
+    if (!rawHtml) return;
+    const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+    const rows = Array.from(doc.querySelectorAll('tr[id^="tr_"]'));
 
-    const dateInfo = normalizeDateDashToDot(cleanText(tds[0]));
-    const subject = cleanText(tds[1]);
-    const sender = cleanSenderName(cleanText(tds[2])) || 'Личный кабинет';
-    const caption = tds[3] ? cleanText(tds[3]) : '';
-    const isUnreadRow = Boolean(tr.querySelector('b, strong')) || tr.classList.contains('unread');
+    rows.forEach((tr) => {
+      const idMatch = (tr.id || '').match(/^tr_(\d+)/);
+      if (!idMatch) return;
+      const msgId = idMatch[1];
+      const dedupKey = `${direction}_${msgId}`;
+      if (seenMsgIds.has(dedupKey)) return;
+      seenMsgIds.add(dedupKey);
 
-    const bodyInfo = parseSendtoResponse(messageBodies[msgId] || '');
-    const rowAttachments = extractAttachments(tr);
-    const attachments = bodyInfo.attachments.length ? bodyInfo.attachments : rowAttachments;
-    const bodyText = bodyInfo.text || subject || caption || 'Откройте сообщение в ЛК';
+      const tds = Array.from(tr.querySelectorAll('td'));
+      if (tds.length < 3) return;
 
-    if (!threadsBySender.has(sender)) {
-      const prev = prevBySender.get(sender);
-      threadsBySender.set(sender, {
-        id: `sender_${msgId}`,
-        sender,
-        initials: getInitials(sender),
-        role: 'Сообщение ЛК',
+      const dateInfo = normalizeDateDashToDot(cleanText(tds[0]));
+      const subject = cleanText(tds[1]);
+      const sender = cleanSenderName(cleanText(tds[2])) || 'Личный кабинет';
+      const senderKey = normalizeSenderKey(sender);
+      const caption = tds[3] ? cleanText(tds[3]) : '';
+      const isUnreadRow = direction === 'them' && (Boolean(tr.querySelector('b, strong')) || tr.classList.contains('unread'));
+
+      const bodyInfo = parseSendtoResponse(messageBodies[msgId] || '');
+      const rowAttachments = extractAttachments(tr);
+      const attachments = bodyInfo.attachments.length ? bodyInfo.attachments : rowAttachments;
+      const bodyText = bodyInfo.text || subject || caption || 'Откройте сообщение в ЛК';
+
+      if (!threadsByKey.has(senderKey)) {
+        const prev = prevByKey.get(senderKey);
+        threadsByKey.set(senderKey, {
+          id: `sender_${msgId}`,
+          sender,
+          initials: getInitials(sender),
+          role: 'Сообщение ЛК',
+          time: dateInfo.time || dateInfo.dateOnly,
+          lastTs: dateInfo.ts || 0,
+          unread: isUnreadRow,
+          muted: prev ? !!prev.muted : false,
+          thread: []
+        });
+      }
+
+      const group = threadsByKey.get(senderKey);
+      if (isUnreadRow) group.unread = true;
+      group.thread.push({
+        serverId: msgId,
+        from: direction,
+        subject,
+        text: bodyText,
+        caption,
+        date: dateInfo.full || dateInfo.dateOnly,
+        dateOnly: dateInfo.dateOnly,
         time: dateInfo.time || dateInfo.dateOnly,
-        unread: isUnreadRow,
-        muted: prev ? !!prev.muted : false,
-        thread: []
+        ts: dateInfo.ts || 0,
+        attachments
       });
-    }
-
-    const group = threadsBySender.get(sender);
-    if (isUnreadRow) group.unread = true;
-    group.thread.push({
-      serverId: msgId,
-      from: 'them',
-      subject,
-      text: bodyText,
-      caption,
-      date: dateInfo.full || dateInfo.dateOnly,
-      dateOnly: dateInfo.dateOnly,
-      time: dateInfo.time || dateInfo.dateOnly,
-      attachments
     });
+  }
+
+  ingestTable(html, 'them');
+  ingestTable(outHtml, 'me');
+
+  const result = Array.from(threadsByKey.values());
+  result.forEach((g) => {
+    g.thread.sort((a, b) => {
+      if (a.ts !== b.ts) return a.ts - b.ts;
+      return (parseInt(a.serverId, 10) || 0) - (parseInt(b.serverId, 10) || 0);
+    });
+    const last = g.thread[g.thread.length - 1];
+    if (last) {
+      g.time = last.time || g.time;
+      g.lastTs = last.ts || 0;
+      g.id = `sender_${last.serverId}`;
+    }
   });
 
-  const result = Array.from(threadsBySender.values());
-  result.forEach((g) => {
-    g.thread.reverse();
-    const last = g.thread[g.thread.length - 1];
-    if (last) g.time = last.time || g.time;
-  });
+  // Самые свежие диалоги — сверху
+  result.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
   return result;
 }
 

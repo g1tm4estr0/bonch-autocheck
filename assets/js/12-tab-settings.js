@@ -151,7 +151,7 @@ function renderSettings() {
     <div class="settings-group">
       <div class="settings-row tap" id="syncAllRow">
         <div>
-          <div class="row-title">${IS_IOS_BRIDGE ? 'Запустить команду синхронизации' : 'Синхронизировать всё'}</div>
+          <div class="row-title">Синхронизировать всё</div>
           <div class="row-sub">${state.scanningSemester && state.scanStatus ? escapeHtml(state.scanStatus) : 'Расписание семестра, дневник, сообщения и файлы'}</div>
         </div>
       </div>
@@ -174,17 +174,10 @@ function renderSettings() {
         </div>
       </div>
       ${IS_IOS_BRIDGE ? `
-      <div class="settings-row tap" id="iosSettingsImportRow">
-        <div>
-          <div class="row-title">Принять данные из буфера</div>
-          <div class="row-sub">Загрузить пакет после выполнения Apple-команды</div>
-        </div>
-        <span class="badge accent">Вставить</span>
-      </div>
       <div class="settings-row tap" id="iosOpenSetupRow">
         <div>
-          <div class="row-title">Настройка iPhone и Команды</div>
-          <div class="row-sub">Установка iCloud-команды и фоновой автоматизации</div>
+          <div class="row-title">Фоновая автоотметка iPhone</div>
+          <div class="row-sub">Опциональная Apple-команда для отметки при закрытом приложении</div>
         </div>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-muted)"><path d="m9 18 6-6-6-6"/></svg>
       </div>
@@ -340,8 +333,6 @@ function renderSettings() {
     window.AndroidBridge.syncAll();
     showToast('Синхронизация с ЛК...');
   });
-  const iosImportRow = $('iosSettingsImportRow');
-  if (iosImportRow) iosImportRow.addEventListener('click', handleIosClipboardImport);
   const iosSetupRow = $('iosOpenSetupRow');
   if (iosSetupRow) iosSetupRow.addEventListener('click', () => { window.location.href = './setup.html'; });
   const devRow = $('openDevMenuRow');
@@ -544,6 +535,16 @@ function openDeveloperMenuSheet() {
     </div>
     <div class="log-console" id="devLogConsole">${logsHtml}</div>
 
+    ${IS_IOS_BRIDGE ? `
+    <div class="field" style="margin-bottom:10px;">
+      <label for="devProxyUrlInput">Свой прокси-URL (Cloudflare Worker)</label>
+      <div style="display:flex;gap:8px;">
+        <input id="devProxyUrlInput" type="url" placeholder="https://my-worker.workers.dev" value="${escapeHtml(bridgeRead('getCustomProxyUrl', ''))}" style="flex:1;" />
+        <button type="button" class="pill-btn" id="devSaveProxyBtn" style="height:40px;padding:0 14px;">Сохранить</button>
+      </div>
+    </div>
+    ` : ''}
+
     <div style="display:flex;flex-direction:column;gap:8px;">
       <button class="full-btn secondary" id="devTestNotifBtn">Тест пуша</button>
       <button class="full-btn secondary" id="devForceSyncBtn">Синхронизация</button>
@@ -559,6 +560,17 @@ function openDeveloperMenuSheet() {
     }
     copyTextSafe(logsArr.join('\n'));
   });
+
+  const saveProxyBtn = $('devSaveProxyBtn');
+  if (saveProxyBtn) {
+    saveProxyBtn.addEventListener('click', () => {
+      const val = ($('devProxyUrlInput') ? $('devProxyUrlInput').value : '').trim();
+      if (window.AndroidBridge && typeof window.AndroidBridge.setCustomProxyUrl === 'function') {
+        window.AndroidBridge.setCustomProxyUrl(val);
+        showToast(val ? 'Прокси-URL сохранён' : 'Сброшено на стандартный прокси', 'success');
+      }
+    });
+  }
 
   $('devTestNotifBtn').addEventListener('click', () => {
     if (!HAS_BRIDGE) {

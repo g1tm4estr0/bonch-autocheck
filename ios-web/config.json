@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
-  "appVersion": "02.09.00",
+  "appVersion": "02.09.08",
+  "proxyUrls": [
+    "https://pulse-lk-proxy.g1tm4estr0.workers.dev/"
+  ],
+  "syncCooldownSec": 45,
   "shortcutMinVersion": "1.0",
   "shortcutName": "Pulse AutoCheck",
   "shortcutIcloudUrl": "",
@@ -11,7 +15,7 @@
     "endHour": 7
   },
   "repos": [
-    "daniilxfk62-ctrl/bonch-autocheck",
+    "Daniitl/bonch-autocheck",
     "g1tm4estr0/bonch-autocheck"
   ],
   "endpoints": {
@@ -21,6 +25,7 @@
     "schedule": "https://lk.sut.ru/cabinet/project/cabinet/forms/raspisanie.php",
     "diary": "https://lk.sut.ru/cabinet/project/cabinet/forms/jurnal_dnevnik.php",
     "messages": "https://lk.sut.ru/cabinet/project/cabinet/forms/message.php?type=in",
+    "messagesOut": "https://lk.sut.ru/cabinet/project/cabinet/forms/message.php?type=out",
     "messageView": "https://lk.sut.ru/cabinet/project/cabinet/forms/sendto2.php",
     "messageCreate": "https://lk.sut.ru/cabinet/project/cabinet/forms/message_create_stud.php",
     "messageSend": "https://lk.sut.ru/cabinet/project/cabinet/forms/message.php",

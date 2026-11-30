@@ -7,18 +7,28 @@ import {
   clearAccountData,
   normalizeGroupChoices
 } from './storage.js';
-import { importFromHash, importFromClipboard } from './ipc.js';
+import { applySyncPayload, importFromHash, importFromClipboard } from './ipc.js';
 
 let remoteConfig = {
-  appVersion: '02.09.00',
+  appVersion: '02.09.08',
+  proxyUrls: [],
+  syncCooldownSec: 45,
+  nightPause: { startHour: 23, endHour: 7 },
   shortcutName: 'Pulse AutoCheck',
   shortcutIcloudUrl: '',
   ipcPrefix: 'PULSE_SYNC_V1:',
-  repos: ['daniilxfk62-ctrl/bonch-autocheck', 'g1tm4estr0/bonch-autocheck']
+  repos: ['Daniitl/bonch-autocheck', 'g1tm4estr0/bonch-autocheck']
 };
 
-let runtimeStatus = 'Готов к синхронизации через Команды';
+let runtimeStatus = 'Готов к работе';
+let authState = '';
+let authError = '';
+let scanningSemester = false;
+let scanStatus = '';
 let isCheckingUpdate = false;
+let isSyncInFlight = false;
+let lastFullSyncAt = 0;
+let fgAutoCheckTimer = null;
 
 function compareVersions(a, b) {
   const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -49,8 +59,8 @@ async function checkDualRepoUpdates() {
   isCheckingUpdate = true;
   const repos = Array.isArray(remoteConfig.repos) && remoteConfig.repos.length
     ? remoteConfig.repos
-    : ['daniilxfk62-ctrl/bonch-autocheck', 'g1tm4estr0/bonch-autocheck'];
-  const currentVersion = remoteConfig.appVersion || '02.09.00';
+    : ['Daniitl/bonch-autocheck', 'g1tm4estr0/bonch-autocheck'];
+  const currentVersion = remoteConfig.appVersion || '02.09.08';
 
   let best = null;
   for (let i = 0; i < repos.length; i++) {
@@ -70,6 +80,7 @@ async function checkDualRepoUpdates() {
           latestVersion: tag,
           sourceRepo: repo,
           isFallback: i > 0,
+          isTestRepo: i > 0,
           releaseNotes: data.body || '',
           releaseUrl: data.html_url || `https://github.com/${repo}/releases`,
           apkUrl: '',
@@ -99,17 +110,270 @@ function getKnownMessageIds() {
   return Object.keys(cache).slice(-120);
 }
 
-function launchShortcut(mode, extra = {}) {
-  const name = encodeURIComponent(remoteConfig.shortcutName || 'Pulse AutoCheck');
-  const body = Object.assign({ mode }, extra);
-  if (mode === 'sync') {
-    body.knownIds = getKnownMessageIds();
+function getProxyPool() {
+  const custom = String(getSync('customProxyUrl', '') || '').trim();
+  const list = Array.isArray(remoteConfig.proxyUrls) ? remoteConfig.proxyUrls : [];
+  const urls = [];
+  if (custom) urls.push(custom);
+  list.forEach((u) => {
+    const clean = String(u || '').trim();
+    if (clean && !clean.includes('ТВОЙ-WORKER') && !urls.includes(clean)) urls.push(clean);
+  });
+  return urls;
+}
+
+function getTodayDateStr() {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+}
+
+function recordTodayCheckin(startTime, by = 'manual') {
+  const todayStr = getTodayDateStr();
+  const prev = getSync('todayCheckins', {});
+  const next = {};
+  // Оставляем только отметки за сегодня
+  Object.keys(prev || {}).forEach((k) => {
+    if (k.startsWith(`${todayStr}|`)) next[k] = prev[k];
+  });
+  const now = new Date();
+  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const key = `${todayStr}|${startTime}`;
+  next[key] = { dateStr: todayStr, startTime, time: hm, by };
+  setSync('todayCheckins', next);
+}
+
+async function callProxy(action, extra = {}) {
+  const pool = getProxyPool();
+  if (!pool.length) {
+    throw new Error('Не указан URL прокси в config.json');
   }
-  const payload = encodeURIComponent(JSON.stringify(body));
-  runtimeStatus = 'Запуск Apple-команды… После завершения вернитесь в Pulse и нажмите «Принять данные»';
-  appendLog(`Запуск Apple-команды (mode=${mode})`);
+
+  const session = getSync('session', { cookies: '', login: '', pass: '' });
+  const payload = Object.assign({
+    action,
+    cookies: session.cookies || '',
+    login: session.login || '',
+    pass: session.pass || ''
+  }, extra);
+
+  let lastErr = null;
+  for (let i = 0; i < pool.length; i++) {
+    const url = pool[i];
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.status === 429 || res.status === 503 || res.status >= 500) {
+        lastErr = new Error(`Прокси #${i + 1} вернул HTTP ${res.status}`);
+        appendLog(lastErr.message);
+        continue;
+      }
+      const data = await res.json();
+      if (data && typeof data.cookies === 'string' && data.cookies) {
+        const curSess = getSync('session', { cookies: '', login: '', pass: '' });
+        setSync('session', Object.assign({}, curSess, { cookies: data.cookies }));
+      }
+      return data;
+    } catch (err) {
+      lastErr = err;
+      appendLog(`Сбой прокси #${i + 1}: ${err.message}`);
+    }
+  }
+  throw lastErr || new Error('Все прокси недоступны');
+}
+
+async function runProxyLogin(email, pass) {
+  authState = '';
+  authError = '';
+  runtimeStatus = 'Вход в lk.sut.ru…';
   triggerUiRefresh();
-  window.location.href = `shortcuts://run-shortcut?name=${name}&input=text&text=${payload}`;
+  try {
+    const res = await callProxy('login', { login: email, pass, cookies: '' });
+    if (!res || !res.ok) {
+      authState = 'error';
+      authError = (res && res.error) || 'Неверный логин или пароль от lk.sut.ru';
+      runtimeStatus = 'Ошибка входа';
+      appendLog(`Вход отклонён: ${authError}`);
+      if (typeof window.onPulseLoginResult === 'function') {
+        window.onPulseLoginResult(false, authError);
+      }
+      triggerUiRefresh();
+      return;
+    }
+    setSync('session', { cookies: res.cookies || '', login: email, pass });
+    applySyncPayload({
+      profile: { loggedIn: true, email },
+      html: res.html || {}
+    });
+    authState = 'ok';
+    authError = '';
+    runtimeStatus = 'Вход выполнен';
+    appendLog('Успешный вход через прокси');
+    if (typeof window.onPulseLoginResult === 'function') {
+      window.onPulseLoginResult(true);
+    }
+    triggerUiRefresh();
+    runProxySync('all', true);
+  } catch (err) {
+    authState = 'error';
+    authError = err.message || 'Нет связи с прокси';
+    runtimeStatus = 'Ошибка сети';
+    appendLog(`Ошибка входа: ${authError}`);
+    if (typeof window.onPulseLoginResult === 'function') {
+      window.onPulseLoginResult(false, authError);
+    }
+    triggerUiRefresh();
+  }
+}
+
+async function runProxySync(scope = 'all', force = false) {
+  if (isSyncInFlight) return;
+  const cooldownMs = (Number(remoteConfig.syncCooldownSec) || 45) * 1000;
+  if (!force && scope === 'all' && Date.now() - lastFullSyncAt < cooldownMs) {
+    appendLog('Пропуск частого syncAll (защита лимита)');
+    return;
+  }
+
+  isSyncInFlight = true;
+  if (scope === 'all' || scope === 'schedule') {
+    scanningSemester = true;
+    scanStatus = 'Синхронизация с lk.sut.ru…';
+  }
+  runtimeStatus = 'Синхронизация с ЛК…';
+  triggerUiRefresh();
+
+  try {
+    const mtimes = getSync('mtimes', {});
+    const teachers = getSync('messageTeachers', []);
+    const teachersStale = !teachers.length || (Date.now() - (mtimes.teachersSyncedAt || 0) > 7 * 86400 * 1000);
+    const prof = getSync('profile', {});
+    const needProfile = !prof.fio || !prof.group;
+
+    const res = await callProxy('sync', {
+      scope,
+      knownIds: getKnownMessageIds(),
+      needTeachers: scope === 'teachers' || teachersStale,
+      needProfile
+    });
+
+    if (!res || !res.ok) {
+      const msg = (res && res.error) || 'Не удалось синхронизировать с ЛК';
+      setSync('serverWarning', msg);
+      runtimeStatus = msg;
+      appendLog(`Сбой синхронизации (${scope}): ${msg}`);
+    } else {
+      applySyncPayload({ html: res.html || {}, serverWarning: '' });
+      if (scope === 'all') lastFullSyncAt = Date.now();
+      runtimeStatus = 'Синхронизировано с ЛК';
+    }
+  } catch (err) {
+    setSync('serverWarning', err.message || 'Нет связи с прокси');
+    runtimeStatus = 'Ошибка синхронизации';
+    appendLog(`Ошибка sync (${scope}): ${err.message}`);
+  } finally {
+    isSyncInFlight = false;
+    scanningSemester = false;
+    scanStatus = '';
+    triggerUiRefresh();
+  }
+}
+
+async function runProxyCheckin(raspId, weekId, start, subject, by = 'manual') {
+  if (!raspId) return;
+  runtimeStatus = `Отметка: ${subject || 'пара'}…`;
+  triggerUiRefresh();
+  try {
+    const res = await callProxy('checkin', { raspId, weekId });
+    if (res && res.ok) {
+      if (start) recordTodayCheckin(start, by);
+      applySyncPayload({ html: res.html || {}, serverWarning: '' });
+      runtimeStatus = `Отмечено: ${subject || 'пара'}`;
+      appendLog(`Успешная отметка (${by}): ${subject || raspId}`);
+      triggerUiRefresh();
+      // 02.09.08: автодогрузка дневника и сообщений после отметки
+      runProxySync('post_checkin', true);
+    } else {
+      const errMsg = (res && res.error) || 'Не удалось отметиться';
+      runtimeStatus = errMsg;
+      appendLog(`Ошибка отметки: ${errMsg}`);
+      triggerUiRefresh();
+    }
+  } catch (err) {
+    runtimeStatus = 'Ошибка связи при отметке';
+    appendLog(`Сбой отметки: ${err.message}`);
+    triggerUiRefresh();
+  }
+}
+
+async function runProxySendMsg(params) {
+  runtimeStatus = 'Отправка сообщения…';
+  triggerUiRefresh();
+  try {
+    const res = await callProxy('send_msg', params);
+    if (res && res.ok) {
+      runtimeStatus = 'Сообщение отправлено';
+      appendLog('Сообщение отправлено в ЛК');
+      triggerUiRefresh();
+      runProxySync('messages', true);
+    } else {
+      runtimeStatus = (res && res.error) || 'Не удалось отправить сообщение';
+      appendLog(`Ошибка отправки сообщения: ${runtimeStatus}`);
+      triggerUiRefresh();
+    }
+  } catch (err) {
+    runtimeStatus = 'Ошибка сети при отправке';
+    appendLog(`Сбой отправки сообщения: ${err.message}`);
+    triggerUiRefresh();
+  }
+}
+
+function scheduleForegroundAutoCheck() {
+  if (fgAutoCheckTimer) {
+    clearTimeout(fgAutoCheckTimer);
+    fgAutoCheckTimer = null;
+  }
+  const cfg = getSync('config', {});
+  if (!cfg.daemonEnabled) return;
+  const intervalMin = Math.max(0.25, Number(cfg.interval) || 1);
+  fgAutoCheckTimer = setTimeout(async () => {
+    const curCfg = getSync('config', {});
+    if (!curCfg.daemonEnabled) return;
+
+    const now = new Date();
+    const hour = now.getHours();
+    const np = remoteConfig.nightPause || { startHour: 23, endHour: 7 };
+    const isNight = hour >= np.startHour || hour < np.endHour;
+
+    if (!document.hidden && !isNight && getSync('profile', {}).loggedIn) {
+      const todayStr = getTodayDateStr();
+      const days = getSync('semesterDays', []);
+      const today = Array.isArray(days) ? days.find((d) => d.dateStr === todayStr) : null;
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const rules = getSync('smartRules', {});
+
+      const activeLesson = today && Array.isArray(today.lessons)
+        ? today.lessons.find((l) => {
+            if (l.checked) return false;
+            const ruleKey = `${l.subjectTitle}||${l.lessonType}`;
+            if (Object.prototype.hasOwnProperty.call(rules, ruleKey) && !rules[ruleKey]) return false;
+            const sm = l.startTime ? parseInt(l.startTime.slice(0, 2), 10) * 60 + parseInt(l.startTime.slice(3, 5), 10) : -1;
+            const em = l.endTime ? parseInt(l.endTime.slice(0, 2), 10) * 60 + parseInt(l.endTime.slice(3, 5), 10) : sm + 95;
+            return sm >= 0 && nowMins >= sm - 2 && nowMins <= em;
+          })
+        : null;
+
+      if (activeLesson) {
+        if (activeLesson.raspId) {
+          await runProxyCheckin(activeLesson.raspId, activeLesson.weekId, activeLesson.startTime, activeLesson.subjectTitle, 'auto');
+        } else {
+          await runProxySync('schedule', true);
+        }
+      }
+    }
+    scheduleForegroundAutoCheck();
+  }, Math.round(intervalMin * 60 * 1000));
 }
 
 function buildBridgeObject() {
@@ -126,11 +390,11 @@ function buildBridgeObject() {
       return JSON.stringify({
         daemonEnabled: !!cfg.daemonEnabled,
         status: runtimeStatus,
-        scanningSemester: false,
-        scanStatus: '',
+        scanningSemester,
+        scanStatus,
         logs: getSync('logs', []),
-        authState: prof.loggedIn ? 'ok' : '',
-        authError: '',
+        authState: authState || (prof.loggedIn ? 'ok' : ''),
+        authError,
         profileMtime: mtimes.profile || 0,
         catMtime: mtimes.cat || 0,
         daysMtime,
@@ -138,8 +402,10 @@ function buildBridgeObject() {
         messagesMtime: mtimes.messages || 0,
         filesMtime: mtimes.files || 0,
         diaryMtime: mtimes.diary || 0,
-        dayNotes: getSync('dayNotes', {}),
-        messageTeachers: getSync('messageTeachers', []),
+        teachersMtime: mtimes.teachers || 0,
+        notesMtime: mtimes.notes || 0,
+        subjectNotesMtime: mtimes.subjectNotes || 0,
+        deadlinesMtime: mtimes.deadlines || 0,
         serverWarning: getSync('serverWarning', ''),
         groupChoices: getSync('groupChoices', {})
       });
@@ -149,6 +415,8 @@ function buildBridgeObject() {
       const cfg = getSync('config', {});
       return JSON.stringify({
         autoDelay: cfg.autoDelay || 'random',
+        interval: cfg.interval || '1',
+        autoUpdateHours: cfg.autoUpdateHours || '2',
         antiKick: typeof cfg.antiKick === 'boolean' ? cfg.antiKick : true,
         themeMode: cfg.themeMode || 'light'
       });
@@ -179,16 +447,53 @@ function buildBridgeObject() {
       } catch (e) {}
     },
 
+    getDayNotes() {
+      return JSON.stringify(getSync('dayNotes', {}));
+    },
+
     saveDayNotes(jsonStr) {
       try {
         const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr || '{}') : (jsonStr || {});
         if (parsed && typeof parsed === 'object') {
           setSync('dayNotes', parsed);
-          appendLog('Заметки по дням сохранены локально (без системных будильников iOS)');
+          touchMtime('notes');
+          appendLog('Заметки по дням сохранены');
         }
       } catch (e) {
         appendLog('Ошибка сохранения заметок: ' + e.message);
       }
+    },
+
+    getSubjectNotes() {
+      return JSON.stringify(getSync('subjectNotes', {}));
+    },
+
+    saveSubjectNotes(jsonStr) {
+      try {
+        const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr || '{}') : (jsonStr || {});
+        if (parsed && typeof parsed === 'object') {
+          setSync('subjectNotes', parsed);
+          touchMtime('subjectNotes');
+        }
+      } catch (e) {}
+    },
+
+    getDeadlines() {
+      return JSON.stringify(getSync('deadlines', []));
+    },
+
+    saveDeadlines(jsonStr) {
+      try {
+        const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr || '[]') : (jsonStr || []);
+        if (Array.isArray(parsed)) {
+          setSync('deadlines', parsed);
+          touchMtime('deadlines');
+        }
+      } catch (e) {}
+    },
+
+    getMessageTeachers() {
+      return JSON.stringify(getSync('messageTeachers', []));
     },
 
     getProfile() {
@@ -237,16 +542,18 @@ function buildBridgeObject() {
     setAutoCheckEnabled(enabled) {
       const cfg = Object.assign({}, getSync('config', {}), { daemonEnabled: !!enabled });
       setSync('config', cfg);
-      runtimeStatus = enabled ? 'Управляется автоматизацией iOS' : 'Приостановлено';
+      runtimeStatus = enabled ? 'Активно (в открытом приложении)' : 'Приостановлено';
       appendLog(`Автоотметка iOS: ${enabled ? 'ON' : 'OFF'}`);
+      scheduleForegroundAutoCheck();
+      triggerUiRefresh();
     },
 
     restartAutoCheck() {
       setSync('serverWarning', '');
-      runtimeStatus = 'Повторный запуск проверки…';
-      appendLog('Сброс serverWarning и перезапуск автоотметки');
+      runtimeStatus = 'Повторная проверка…';
+      appendLog('Сброс serverWarning и перезапуск проверки');
       triggerUiRefresh();
-      launchShortcut('auto');
+      runProxySync('schedule', true);
     },
 
     savePulseSettings(autoDelay, antiKick, themeMode) {
@@ -258,28 +565,75 @@ function buildBridgeObject() {
       setSync('config', cfg);
     },
 
+    saveCheckInterval(val) {
+      const cfg = Object.assign({}, getSync('config', {}), { interval: String(val || '1') });
+      setSync('config', cfg);
+      scheduleForegroundAutoCheck();
+    },
+
+    saveAutoUpdateHours(val) {
+      const cfg = Object.assign({}, getSync('config', {}), { autoUpdateHours: String(val || '2') });
+      setSync('config', cfg);
+    },
+
+    getCustomProxyUrl() {
+      return String(getSync('customProxyUrl', '') || '');
+    },
+
+    setCustomProxyUrl(url) {
+      setSync('customProxyUrl', String(url || '').trim());
+      appendLog('Пользовательский URL прокси обновлён');
+    },
+
     manualCheckIn(raspId, weekId, start, subject) {
-      launchShortcut('checkin', { raspId, weekId, start, subject });
+      runProxyCheckin(raspId, weekId, start, subject, 'manual');
     },
 
     scanSemesterNow() {
-      launchShortcut('sync', { scope: 'schedule', fullScan: true });
+      if (isSyncInFlight) return;
+      isSyncInFlight = true;
+      scanningSemester = true;
+      scanStatus = 'Загрузка 18 недель семестра…';
+      runtimeStatus = 'Сканирование семестра…';
+      triggerUiRefresh();
+      callProxy('scan_semester', {})
+        .then((res) => {
+          if (res && res.ok && Array.isArray(res.scheduleWeeks) && res.scheduleWeeks.length) {
+            applySyncPayload({ html: { scheduleWeeks: res.scheduleWeeks }, serverWarning: '' });
+            runtimeStatus = 'Семестр загружен';
+          } else {
+            const msg = (res && res.error) || 'Не удалось загрузить семестр';
+            setSync('serverWarning', msg);
+            runtimeStatus = msg;
+          }
+        })
+        .catch((err) => {
+          setSync('serverWarning', err.message || 'Ошибка сканирования');
+          runtimeStatus = 'Ошибка сканирования';
+          appendLog(`Ошибка scan_semester: ${err.message}`);
+        })
+        .finally(() => {
+          isSyncInFlight = false;
+          scanningSemester = false;
+          scanStatus = '';
+          triggerUiRefresh();
+        });
     },
 
     syncAll() {
-      launchShortcut('sync', { scope: 'all' });
+      runProxySync('all', false);
     },
 
     syncMessagesNow() {
-      launchShortcut('sync', { scope: 'messages' });
+      runProxySync('messages', true);
     },
 
     refreshMessageTeachers() {
-      launchShortcut('sync', { scope: 'teachers' });
+      runProxySync('teachers', true);
     },
 
     checkDiaryNow() {
-      launchShortcut('sync', { scope: 'diary' });
+      runProxySync('diary', true);
     },
 
     markMessageRead(msgId) {
@@ -304,7 +658,7 @@ function buildBridgeObject() {
     },
 
     sendMessage(msgId, text) {
-      launchShortcut('send_msg', {
+      runProxySendMsg({
         idinfo: String(msgId || '').replace(/^sender_/, ''),
         adresat: '',
         title: '',
@@ -314,7 +668,7 @@ function buildBridgeObject() {
 
     sendMessageWithFile(msgId, text, fileName) {
       appendLog(fileName ? `Отправка вложения (${fileName}) на iOS пока не поддерживается — отправляем текст` : 'Отправка ответа');
-      launchShortcut('send_msg', {
+      runProxySendMsg({
         idinfo: String(msgId || '').replace(/^sender_/, ''),
         adresat: '',
         title: '',
@@ -330,7 +684,7 @@ function buildBridgeObject() {
       if (fileName) {
         appendLog(`Вложение "${fileName}" на iOS пока нужно прикрепить вручную в ЛК; отправляем текст письма`);
       }
-      launchShortcut('send_msg', {
+      runProxySendMsg({
         idinfo: '0',
         adresat: String(adresatId),
         title: String(title || ''),
@@ -345,20 +699,29 @@ function buildBridgeObject() {
       return true;
     },
 
-    loginAccount() {
-      window.location.href = './setup.html';
+    loginAccount(email, pass) {
+      if (!email || !pass) {
+        return 'Введите логин и пароль от lk.sut.ru';
+      }
+      runProxyLogin(String(email).trim(), String(pass).trim());
       return true;
     },
 
     logoutAccount() {
       clearAccountData();
+      authState = '';
+      authError = '';
       runtimeStatus = 'Выход выполнен';
-      appendLog('Локальный кэш iOS очищен');
+      appendLog('Локальный кэш и сессия iOS очищены');
       triggerUiRefresh();
     },
 
     testNotifNow() {
-      launchShortcut('test_notif');
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('Pulse', { body: 'Уведомления работают' });
+      } else {
+        appendLog('Системные пуши в Safari требуют разрешения Notification');
+      }
     },
 
     async importFromClipboard() {
@@ -383,13 +746,17 @@ function buildBridgeObject() {
   };
 }
 
+// Регистрируем iOS-мост синхронно (заменяем __pending-заглушку из deploy-ios.yml, не трогаем нативный AndroidBridge)
+if (typeof window.AndroidBridge === 'undefined' || window.AndroidBridge.__pending) {
+  window.AndroidBridge = buildBridgeObject();
+}
+
 async function bootstrap() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./pwa/sw.js', { scope: './' }).catch(() => {});
   }
 
   await Promise.all([initStorage(), loadRemoteConfig()]);
-  window.AndroidBridge = buildBridgeObject();
 
   try {
     const hashRes = await importFromHash(remoteConfig.ipcPrefix);
@@ -401,6 +768,7 @@ async function bootstrap() {
   }
 
   triggerUiRefresh();
+  scheduleForegroundAutoCheck();
   checkDualRepoUpdates();
 }
 

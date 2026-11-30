@@ -178,7 +178,7 @@ function parseSingleWeekHtml(html, forcedWeekNum, checkinMap) {
       if (/лекц|практ|лаб|семин/i.test(c2)) typeRaw = c2;
     }
     if (!typeRaw) {
-      const paren = subjRaw.match(/\(([^)]*(?:лекц\vert{}практ\vert{}лаб\vert{}семин)[^)]*)\)/i);
+      const paren = subjRaw.match(/\(([^)]*(?:лекц|практ|лаб|семин)[^)]*)\)/i);
       if (paren) {
         typeRaw = paren[1];
         subjectTitle = subjectTitle.replace(paren[0], '').trim();
@@ -228,7 +228,6 @@ function parseSingleWeekHtml(html, forcedWeekNum, checkinMap) {
 
     const lowRow = rowText.toLowerCase();
     let checked = lowRow.includes('вы отмечены') || lowRow.includes('отмечен') || lowRow.includes('присутствовал');
-    const waitingTeacher = !checked && !raspId && (lowRow.includes('ожидан') || lowRow.includes('не начато'));
     let checkTime = '';
     let checkedBy = '';
 
@@ -239,6 +238,9 @@ function parseSingleWeekHtml(html, forcedWeekNum, checkinMap) {
       checkTime = ck.time || '';
       checkedBy = ck.by || 'auto';
     }
+
+    // 02.09.08: кнопка «Отметиться» активна только если преподаватель открыл занятие (есть open_zan)
+    const waitingTeacher = !checked && !raspId;
 
     daysByDate.get(currentDateStr).lessons.push({
       startTime,
