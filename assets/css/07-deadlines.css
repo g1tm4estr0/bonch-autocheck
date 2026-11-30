@@ -233,7 +233,44 @@
 .dl-add-task-row {
   display: flex;
   gap: 6px;
-  align-items: center;
+  align-items: flex-end;
+}
+
+.field textarea.auto-grow-textarea {
+  min-height: 40px;
+  padding: 9px 13px;
+  line-height: 1.4;
+  resize: none;
+  overflow-y: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.dl-draft-edit-input.auto-grow-textarea {
+  min-height: 32px;
+  padding: 6px 10px;
+  line-height: 1.38;
+  resize: none;
+  overflow-y: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.class-card-inner {
+  position: relative;
+  z-index: 3;
+}
+
+.class-card.dl-lesson-merged {
+  isolation: isolate;
+}
+
+.class-card.dl-lesson-merged.dl-stage-burning {
+  padding-bottom: 24px;
+}
+
+.class-card.dl-lesson-merged.dl-stage-ultra {
+  padding-bottom: 34px;
 }
 
 .dl-draft-task-text {

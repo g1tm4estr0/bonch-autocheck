@@ -89,7 +89,7 @@ function switchTab(tabName, keepInlineTransition) {
   if (tabName === 'schedule') {
     requestAnimationFrame(() => scrollToGlobalDay(state.activeGlobalDayIdx, false));
   }
-  if (state.deadlinesEnabled && (tabName === 'schedule' || (tabName === 'diary' && state.diarySubTab === 'deadlines'))) {
+  if (state.deadlinesEnabled && (tabName === 'today' || tabName === 'schedule' || (tabName === 'diary' && state.diarySubTab === 'deadlines'))) {
     requestAnimationFrame(() => DeadlineFireEngine.syncCanvases());
   } else {
     DeadlineFireEngine.stop();

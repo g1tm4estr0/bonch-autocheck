@@ -742,6 +742,15 @@
   pointer-events: none;
 }
 
+.cal-cell.has-dl-only {
+  color: var(--text);
+  opacity: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  border-color: rgba(249, 115, 22, 0.32);
+  background: rgba(249, 115, 22, 0.08);
+}
+
 .cal-cell.is-empty {
   pointer-events: none;
 }

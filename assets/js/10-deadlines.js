@@ -138,6 +138,61 @@ function getAvailableLessonTypesForSubject(subjectName) {
   return ordered;
 }
 
+function attachAutoGrowTextarea(el, maxHeight) {
+  if (!el) return;
+  const cap = maxHeight || 160;
+  function resize() {
+    el.style.height = 'auto';
+    el.style.height = Math.min(cap, Math.max(38, el.scrollHeight)) + 'px';
+    el.style.overflowY = el.scrollHeight > cap ? 'auto' : 'hidden';
+  }
+  el.addEventListener('input', resize);
+  requestAnimationFrame(resize);
+  return resize;
+}
+
+function openDateDeadlinesSheet(dateStr) {
+  const list = getActiveDeadlinesForDate(dateStr);
+  if (!list.length) return;
+  if (list.length === 1) {
+    openDeadlineDetailSheet(list[0].id);
+    return;
+  }
+  const iso = dateStrToIso(dateStr);
+  openSheet(`
+    <div class="sheet-title">Дедлайны · ${escapeHtml(formatIsoDueShort(iso) || dateStr)}</div>
+    <div class="sheet-sub">${list.length} активных задач на эту дату</div>
+    <div class="dl-list" style="margin-bottom:12px;">
+      ${list.map((dl) => {
+        const info = getDeadlineStageInfo(dl.dueDate);
+        const tasks = Array.isArray(dl.tasks) ? dl.tasks : [];
+        const doneCnt = tasks.filter((t) => t.done).length;
+        return `
+          <article class="dl-card tap dl-stage-${info.stage}" data-pick-date-dl="${escapeHtml(dl.id)}">
+            <div class="dl-card-inner">
+              <div class="dl-top">
+                <div class="dl-title">${escapeHtml(dl.title)}</div>
+                <span class="badge ${info.badgeCls} tabular">${escapeHtml(info.label)}</span>
+              </div>
+              ${dl.details ? `<div class="dl-desc-preview">${escapeHtml(dl.details)}</div>` : ''}
+              <div class="dl-meta-row" style="margin-bottom:0;">
+                ${dl.subject ? `<span class="badge accent">${escapeHtml(dl.subject)}</span>` : '<span class="badge">Дедлайн</span>'}
+                ${dl.lessonType ? `<span class="type-pill type-${getTypeKey(dl.lessonType)}">${escapeHtml(dl.lessonType)}</span>` : ''}
+                ${tasks.length ? `<span class="badge tabular">✓ ${doneCnt}/${tasks.length}</span>` : ''}
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('')}
+    </div>
+    <button type="button" class="full-btn secondary" id="closeDateDlBtn">Закрыть</button>
+  `);
+  $('sheetContent').querySelectorAll('[data-pick-date-dl]').forEach((card) => {
+    card.addEventListener('click', () => openDeadlineDetailSheet(card.dataset.pickDateDl));
+  });
+  $('closeDateDlBtn').addEventListener('click', closeSheet);
+}
+
 function renderFireplaceFlamesHtml(stage) {
   if (stage !== 'burning' && stage !== 'ultra') return '';
   return `<canvas class="dl-fire-canvas ${stage === 'ultra' ? 'is-ultra' : ''}" data-fire-stage="${stage}" aria-hidden="true"></canvas>`;
@@ -465,7 +520,7 @@ const DeadlineFireEngine = (() => {
   function isFireTabActive() {
     if (!state.deadlinesEnabled) return false;
     if (state.activeTab === 'diary' && state.diarySubTab === 'deadlines') return true;
-    if (state.activeTab === 'schedule') return true;
+    if (state.activeTab === 'schedule' || state.activeTab === 'today') return true;
     return false;
   }
 
@@ -505,7 +560,9 @@ const DeadlineFireEngine = (() => {
   function syncCanvases() {
     stop();
     if (document.hidden || !isFireTabActive()) return;
-    const root = state.activeTab === 'schedule' ? $('dayFeed') : $('diaryContent');
+    const root = state.activeTab === 'today'
+      ? $('todayContent')
+      : (state.activeTab === 'schedule' ? $('dayFeed') : $('diaryContent'));
     if (!root) return;
     const nodes = root.querySelectorAll('canvas.dl-fire-canvas');
     if (!nodes.length) return;
@@ -604,12 +661,12 @@ function openDeadlineEditorSheet(editId) {
       <div class="field">
         <label for="dlTitleInput">Тема *</label>
         <div class="char-limit-hint" id="dlTitleLimitHint"></div>
-        <input id="dlTitleInput" type="text" required placeholder="Например: Сдать ЛР №4" value="${escapeHtml(existing ? existing.title : '')}" autocomplete="off" />
+        <textarea rows="1" class="auto-grow-textarea" id="dlTitleInput" required placeholder="Например: Сдать ЛР №4" autocomplete="off">${escapeHtml(existing ? existing.title : '')}</textarea>
       </div>
       <div class="field">
         <label for="dlDetailsInput">Описание задачи</label>
         <div class="char-limit-hint" id="dlDetailsLimitHint"></div>
-        <textarea id="dlDetailsInput" placeholder="Что именно нужно сделать...">${escapeHtml(existing ? (existing.details || '') : '')}</textarea>
+        <textarea rows="3" class="auto-grow-textarea" id="dlDetailsInput" placeholder="Что именно нужно сделать...">${escapeHtml(existing ? (existing.details || '') : '')}</textarea>
       </div>
       <div class="field">
         <label for="dlDueInput">Дата сдачи *</label>
@@ -631,7 +688,7 @@ function openDeadlineEditorSheet(editId) {
         <div id="dlDraftTasks" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
         <div class="char-limit-hint" id="dlTaskLimitHint"></div>
         <div class="dl-add-task-row">
-          <input id="dlNewTaskInput" type="text" placeholder="Новая подзадача..." autocomplete="off" style="height:40px;flex:1;min-width:0;" />
+          <textarea rows="1" class="auto-grow-textarea" id="dlNewTaskInput" placeholder="Новая подзадача..." autocomplete="off" style="flex:1;min-width:0;"></textarea>
           <button type="button" class="pill-btn" id="dlAddTaskBtn" style="height:40px;padding:0 14px;flex-shrink:0;color:var(--accent);border-color:var(--accent-ring);background:var(--accent-soft);font-weight:600;">+ Добавить</button>
         </div>
         <div class="row-sub" style="margin-top:4px;font-size:11px;">Нажмите «+ Добавить» или Enter, чтобы добавить пункт. Нажмите на пункт для правки.</div>
@@ -680,9 +737,9 @@ function openDeadlineEditorSheet(editId) {
     box.innerHTML = draftTasks.map((t, i) => {
       if (editingDraftIdx === i) {
         return `
-          <div class="note-sheet-row is-editing" style="padding:7px 9px;align-items:center;">
-            <input type="text" class="dl-draft-edit-input" id="dlDraftEditInput" maxlength="160" value="${escapeHtml(t.text)}" autocomplete="off" />
-            <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+          <div class="note-sheet-row is-editing" style="padding:7px 9px;align-items:flex-end;">
+            <textarea rows="1" class="dl-draft-edit-input auto-grow-textarea" id="dlDraftEditInput" maxlength="160" autocomplete="off">${escapeHtml(t.text)}</textarea>
+            <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;padding-bottom:2px;">
               <button type="button" class="note-edit-btn" data-save-draft-task="${i}" aria-label="Сохранить" style="width:26px;height:26px;color:var(--accent);border-color:var(--accent-ring);">✓</button>
               <button type="button" class="note-del-btn" data-cancel-draft-task="${i}" aria-label="Отмена" style="width:26px;height:26px;font-size:11px;">✕</button>
             </div>
@@ -704,10 +761,11 @@ function openDeadlineEditorSheet(editId) {
 
     const editInp = $('dlDraftEditInput');
     if (editInp) {
+      attachAutoGrowTextarea(editInp, 120);
       editInp.focus();
       editInp.selectionStart = editInp.selectionEnd = editInp.value.length;
       editInp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
+        if (ev.key === 'Enter' && !ev.shiftKey) {
           ev.preventDefault();
           const val = editInp.value.trim();
           if (val) draftTasks[editingDraftIdx].text = val.slice(0, 160);
@@ -766,6 +824,14 @@ function openDeadlineEditorSheet(editId) {
   const checkDlDetails = attachCharLimitHint($('dlDetailsInput'), $('dlDetailsLimitHint'), 2000);
   const checkDlTask = attachCharLimitHint($('dlNewTaskInput'), $('dlTaskLimitHint'), 160);
 
+  attachAutoGrowTextarea($('dlTitleInput'), 110);
+  attachAutoGrowTextarea($('dlDetailsInput'), 240);
+  const resizeNewTask = attachAutoGrowTextarea($('dlNewTaskInput'), 120);
+
+  $('dlTitleInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') e.preventDefault();
+  });
+
   function addDraftTaskFromInput() {
     const inp = $('dlNewTaskInput');
     const txt = inp ? inp.value.trim() : '';
@@ -776,6 +842,7 @@ function openDeadlineEditorSheet(editId) {
     }
     draftTasks.push({ id: 't_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), text: txt, done: false });
     inp.value = '';
+    if (resizeNewTask) resizeNewTask();
     checkDlTask();
     renderDraftTasks();
     return true;
@@ -839,6 +906,7 @@ function openDeadlineEditorSheet(editId) {
       });
     }
     persistDeadlines();
+    renderToday();
     renderDiary();
     renderSchedule();
     closeSheet();
@@ -927,6 +995,7 @@ function openDeadlineDetailSheet(dlId) {
             cntEl.textContent = `${doneNow} из ${dl.tasks.length}`;
           }
           persistDeadlines();
+          renderToday();
           renderDiary();
           renderSchedule();
           if (nextDone && dl.tasks.every((x) => x.done)) {
@@ -980,6 +1049,7 @@ function openDeadlineDetailSheet(dlId) {
         dl.doneAt = Date.now();
         if (Array.isArray(dl.tasks)) dl.tasks.forEach((t) => { t.done = true; });
         persistDeadlines();
+        renderToday();
         renderDiary();
         renderSchedule();
         setTimeout(() => {
@@ -1010,6 +1080,7 @@ function openDeadlineDetailSheet(dlId) {
       dl.done = false;
       dl.doneAt = 0;
       persistDeadlines();
+      renderToday();
       renderDiary();
       renderSchedule();
       closeSheet();
@@ -1021,6 +1092,7 @@ function openDeadlineDetailSheet(dlId) {
   $('deleteDeadlineBtn').addEventListener('click', () => {
     state.deadlines = (state.deadlines || []).filter((x) => x.id !== dlId);
     persistDeadlines();
+    renderToday();
     renderDiary();
     renderSchedule();
     closeSheet();

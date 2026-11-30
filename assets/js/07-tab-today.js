@@ -174,6 +174,53 @@ function renderToday() {
     });
   }
 
+  const todayDeadlines = getActiveDeadlinesForDate(todayDateStr);
+  const todayAttachedByIdx = {};
+  const todayStandaloneDls = [];
+  todayDeadlines.forEach((dl) => {
+    const matchIdx = todayList.findIndex((cls) => doesDeadlineMatchLesson(dl, cls));
+    if (matchIdx >= 0) {
+      if (!todayAttachedByIdx[matchIdx]) todayAttachedByIdx[matchIdx] = [];
+      todayAttachedByIdx[matchIdx].push(dl);
+    } else {
+      todayStandaloneDls.push(dl);
+    }
+  });
+
+  if (todayStandaloneDls.length) {
+    html += `
+      <div class="section-label">
+        <span>Дедлайны сегодня</span>
+        <span class="tabular">${todayStandaloneDls.length}</span>
+      </div>
+      <div class="dl-list" style="margin-bottom:14px;">
+        ${todayStandaloneDls.map((dl, idx) => {
+          const info = getDeadlineStageInfo(dl.dueDate);
+          const tasks = Array.isArray(dl.tasks) ? dl.tasks : [];
+          const doneCnt = tasks.filter((t) => t.done).length;
+          const flames = renderFireplaceFlamesHtml(info.stage);
+          return `
+            <article class="dl-card tap anim-in dl-stage-${info.stage}" style="--d:${Math.min(idx * 35, 180)}ms" data-open-today-dl="${escapeHtml(dl.id)}">
+              ${flames}
+              <div class="dl-card-inner">
+                <div class="dl-top">
+                  <div class="dl-title">${escapeHtml(dl.title)}</div>
+                  <span class="badge ${info.badgeCls} tabular">${escapeHtml(info.label)}</span>
+                </div>
+                ${dl.details ? `<div class="dl-desc-preview">${escapeHtml(dl.details)}</div>` : ''}
+                <div class="dl-meta-row" style="margin-bottom:0;">
+                  ${dl.subject ? `<span class="badge accent">${escapeHtml(dl.subject)}</span>` : '<span class="badge">Дедлайн</span>'}
+                  ${dl.lessonType ? `<span class="type-pill type-${getTypeKey(dl.lessonType)}">${escapeHtml(dl.lessonType)}</span>` : ''}
+                  ${tasks.length ? `<span class="badge tabular">✓ ${doneCnt}/${tasks.length}</span>` : ''}
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
   html += `
     <div class="section-label">
       <span>Пары сегодня</span>
@@ -183,7 +230,7 @@ function renderToday() {
 
   if (!todayList.length) {
     html += `
-      <div class="empty-day anim-in" style="--d:60ms;margin-top:16px;">
+      <div class="empty-day anim-in" style="--d:60ms;margin-top:${todayStandaloneDls.length ? '4px' : '16px'};">
         <div class="empty-icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
         </div>
@@ -199,6 +246,10 @@ function renderToday() {
       const isLive = cls.status === 'live';
       const autoOn = isClassAutoActive(cls);
       const tKey = getTypeKey(cls.type);
+      const attachedDls = todayAttachedByIdx[idx] || [];
+      const hasMergedDl = attachedDls.length > 0;
+      const mergedUrgent = hasMergedDl ? pickMostUrgentDeadlineInfo(attachedDls) : null;
+      const mergedFlames = mergedUrgent ? renderFireplaceFlamesHtml(mergedUrgent.stage) : '';
 
       let statusBadge = '';
       if (isChecked) {
@@ -230,30 +281,52 @@ function renderToday() {
         btnHtml = `<span class="badge ${(cls.waitingTeacher || isLive) ? 'warn' : ''}">Пара не началась</span>`;
       }
 
-      const pastCls = cls.isPast ? 'is-past' : (isChecked ? 'is-done' : '');
+      const pastCls = (cls.isPast && !hasMergedDl) ? 'is-past' : (isChecked ? 'is-done' : '');
       const ordBadge = getLessonOrderBadgeHtml(todayDateStr, cls.start, cls.subject, cls.type);
       const absMeta = findDiaryAbsenceForLesson(todayDateStr, cls.subject);
       const absBadge = absMeta ? `<span class="badge ${absMeta.badgeClass}" title="${escapeHtml(absMeta.label)}">${escapeHtml(absMeta.code)}</span>` : '';
+      const mergedDlStripHtml = hasMergedDl
+        ? `<div class="sched-dl-merged-list" style="margin-top:8px;">${attachedDls.map((dl) => {
+            const info = getDeadlineStageInfo(dl.dueDate);
+            const tasks = Array.isArray(dl.tasks) ? dl.tasks : [];
+            const doneCnt = tasks.filter((t) => t.done).length;
+            return `
+              <div class="sched-dl-strip tap" data-open-today-dl="${escapeHtml(dl.id)}">
+                <div class="sched-dl-strip-main">
+                  <span class="sched-dl-strip-title">${escapeHtml(dl.title)}</span>
+                  ${tasks.length ? `<span class="badge tabular" style="font-size:10.5px;padding:2px 7px;">✓ ${doneCnt}/${tasks.length}</span>` : ''}
+                </div>
+                <span class="badge ${info.badgeCls} tabular" style="font-size:10.5px;padding:2px 8px;">${escapeHtml(info.label)}</span>
+              </div>
+            `;
+          }).join('')}</div>`
+        : '';
+
+      const mergedCls = hasMergedDl ? `dl-lesson-merged dl-stage-${mergedUrgent.stage}` : '';
       html += `
-        <article class="class-card tap anim-in bar-${tKey} ${isLive ? 'is-live' : ''} ${pastCls}" style="--d:${Math.min(idx * 40, 200)}ms" data-open-class="${escapeHtml(cls.id)}">
-          <div class="class-top">
-            <span class="class-time tabular">${escapeHtml(cls.start)}${cls.end ? ' – ' + escapeHtml(cls.end) : ''}</span>
-            <div style="display:flex;align-items:center;gap:5px;">
-              ${absBadge}
-              ${statusBadge}
+        <article class="class-card tap anim-in bar-${tKey} ${isLive ? 'is-live' : ''} ${pastCls} ${mergedCls}" style="--d:${Math.min(idx * 40, 200)}ms" data-open-class="${escapeHtml(cls.id)}">
+          ${mergedFlames}
+          <div class="class-card-inner">
+            <div class="class-top">
+              <span class="class-time tabular">${escapeHtml(cls.start)}${cls.end ? ' – ' + escapeHtml(cls.end) : ''}</span>
+              <div style="display:flex;align-items:center;gap:5px;">
+                ${absBadge}
+                ${statusBadge}
+              </div>
             </div>
-          </div>
-          <div class="title-with-ord">
-            <div class="class-name">${escapeHtml(cls.subject)}</div>
-            ${ordBadge ? `<span class="ord-chip">${ordBadge}</span>` : ''}
-          </div>
-          <div class="class-meta-row">
-            <span class="type-pill type-${tKey}">${escapeHtml(formatLessonTypePillText(cls.type, cls.subject, cls.teacher))}</span>
-            <span class="class-meta">${escapeHtml(cls.room)}</span>
-          </div>
-          <div class="class-footer">
-            <span class="class-meta" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cls.teacher)}</span>
-            ${btnHtml}
+            <div class="title-with-ord">
+              <div class="class-name">${escapeHtml(cls.subject)}</div>
+              ${ordBadge ? `<span class="ord-chip">${ordBadge}</span>` : ''}
+            </div>
+            <div class="class-meta-row">
+              <span class="type-pill type-${tKey}">${escapeHtml(formatLessonTypePillText(cls.type, cls.subject, cls.teacher))}</span>
+              <span class="class-meta">${escapeHtml(cls.room)}</span>
+            </div>
+            <div class="class-footer">
+              <span class="class-meta" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cls.teacher)}</span>
+              ${btnHtml}
+            </div>
+            ${mergedDlStripHtml}
           </div>
         </article>
       `;
@@ -327,9 +400,20 @@ function renderToday() {
     });
   });
 
+  container.querySelectorAll('[data-open-today-dl]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDeadlineDetailSheet(el.dataset.openTodayDl);
+    });
+  });
+
   container.querySelectorAll('[data-open-class]').forEach((card) => {
     card.addEventListener('click', () => openClassSheet(card.dataset.openClass));
   });
+
+  if (todayDeadlines.length && state.activeTab === 'today') {
+    requestAnimationFrame(() => DeadlineFireEngine.syncCanvases());
+  }
 }
 
 function performCheckIn(id) {

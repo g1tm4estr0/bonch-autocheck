@@ -585,23 +585,43 @@ function openScheduleCalendarSheet() {
           const dStr = `${String(dayNum).padStart(2, '0')}.${String(curM + 1).padStart(2, '0')}.${curY}`;
           if (col === 6) {
             const isSunToday = dStr === todayDateStr;
-            cells.push(`
-              <div class="cal-cell tabular is-sunday ${isSunToday ? 'is-sunday-today' : ''}" aria-hidden="true">
-                <span>${dayNum}</span>
-                <span class="cal-dots"></span>
-              </div>
-            `);
+            const sunHasDl = getActiveDeadlinesForDate(dStr).length > 0;
+            if (sunHasDl) {
+              cells.push(`
+                <button class="cal-cell tabular is-sunday ${isSunToday ? 'is-sunday-today' : ''} has-dl-only" data-cal-dl-date="${escapeHtml(dStr)}" aria-label="Воскресенье, ${dayNum} ${escapeHtml(MONTHS_GEN[curM] || '')} · дедлайн">
+                  <span>${dayNum}</span>
+                  <span class="cal-dots"><span class="cal-dot dot-deadline"></span></span>
+                </button>
+              `);
+            } else {
+              cells.push(`
+                <div class="cal-cell tabular is-sunday ${isSunToday ? 'is-sunday-today' : ''}" aria-hidden="true">
+                  <span>${dayNum}</span>
+                  <span class="cal-dots"></span>
+                </div>
+              `);
+            }
             continue;
           }
 
           const entry = dayByDateStr[dStr];
           if (!entry) {
-            cells.push(`
-              <div class="cal-cell tabular is-outside" aria-hidden="true">
-                <span>${dayNum}</span>
-                <span class="cal-dots"></span>
-              </div>
-            `);
+            const outHasDl = getActiveDeadlinesForDate(dStr).length > 0;
+            if (outHasDl) {
+              cells.push(`
+                <button class="cal-cell tabular is-outside has-dl-only" data-cal-dl-date="${escapeHtml(dStr)}" aria-label="${dayNum} ${escapeHtml(MONTHS_GEN[curM] || '')} · дедлайн">
+                  <span>${dayNum}</span>
+                  <span class="cal-dots"><span class="cal-dot dot-deadline"></span></span>
+                </button>
+              `);
+            } else {
+              cells.push(`
+                <div class="cal-cell tabular is-outside" aria-hidden="true">
+                  <span>${dayNum}</span>
+                  <span class="cal-dots"></span>
+                </div>
+              `);
+            }
             continue;
           }
 
@@ -676,6 +696,12 @@ function openScheduleCalendarSheet() {
       const target = Number(btn.dataset.calIdx);
       closeSheet();
       scrollToGlobalDay(target, true);
+    });
+  });
+
+  $('sheetContent').querySelectorAll('[data-cal-dl-date]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openDateDeadlinesSheet(btn.dataset.calDlDate);
     });
   });
 }
