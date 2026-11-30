@@ -15,7 +15,7 @@ const ENDPOINTS = {
 const ALLOWED_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.github\.io$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
 const LOGIN_REQUIRED_RE = /autentification|name=["']users["']/i;
-const MAX_NEW_MSG_BODIES = 8;
+const MAX_NEW_MSG_BODIES = 5;
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
@@ -110,7 +110,7 @@ async function lkFetch(url, { method = 'GET', form = null, referer = ENDPOINTS.c
       headers,
       body: currentBody,
       redirect: 'manual',
-      signal: AbortSignal.timeout(12000)
+      signal: AbortSignal.timeout(8000)
     });
 
     mergeSetCookies(jar, res.headers);
@@ -136,8 +136,16 @@ async function lkFetch(url, { method = 'GET', form = null, referer = ENDPOINTS.c
 }
 
 function stripHeavyTags(html) {
-  // Не тратим CPU Worker (лимит 10 мс) на тяжёлые регулярки — DOMParser на iPhone игнорирует script/style сам
   return String(html || '');
+}
+
+async function safeLkFetch(url, opts, jar, label, errors) {
+  try {
+    return await lkFetch(url, opts, jar);
+  } catch (err) {
+    if (Array.isArray(errors)) errors.push(`${label}: ${err.message}`);
+    return { status: 0, text: '' };
+  }
 }
 
 async function performLogin(login, pass, jar) {
@@ -286,22 +294,25 @@ export default {
         }, 200, origin);
       }
 
-      // 5. Батч-синхронизация (последовательно, чтобы не упираться в PHP-блокировку сессии lk.sut.ru и лимит CPU)
+      // 5. Лёгкая синхронизация по scope с изоляцией ошибок и таймингами
       if (action === 'sync') {
+        const t0 = Date.now();
+        const errors = [];
         const scope = String(body.scope || 'all');
         const knownSet = new Set(Array.isArray(body.knownIds) ? body.knownIds.map(String) : []);
+        const wantSchedule = scope === 'all' || scope === 'schedule';
         const wantDiary = scope === 'all' || scope === 'diary' || scope === 'post_checkin';
         const wantMessages = scope === 'all' || scope === 'messages' || scope === 'post_checkin';
-        const wantTeachers = scope === 'all' || scope === 'teachers' || (scope === 'messages' && body.needTeachers);
-        const wantFiles = scope === 'all' || scope === 'messages';
-        const wantCabinet = scope === 'all' && body.needProfile;
+        const wantTeachers = scope === 'teachers' || (scope === 'messages' && body.needTeachers);
+        const wantFiles = scope === 'messages' || scope === 'files';
+        const wantCabinet = (scope === 'all' || scope === 'schedule') && body.needProfile;
 
-        const cabRes = wantCabinet ? await lkFetch(ENDPOINTS.cabinet, { method: 'GET' }, jar) : { text: '' };
-        const diaryRes = wantDiary ? await lkFetch(ENDPOINTS.diary, { method: 'GET' }, jar) : { text: '' };
-        const msgInRes = wantMessages ? await lkFetch(ENDPOINTS.messagesIn, { method: 'GET' }, jar) : { text: '' };
-        const msgOutRes = wantMessages ? await lkFetch(ENDPOINTS.messagesOut, { method: 'GET' }, jar) : { text: '' };
-        const teachersRes = wantTeachers ? await lkFetch(ENDPOINTS.messageCreate, { method: 'GET' }, jar) : { text: '' };
-        const filesRes = wantFiles ? await lkFetch(ENDPOINTS.groupFiles, { method: 'GET' }, jar) : { text: '' };
+        const cabRes = wantCabinet ? await safeLkFetch(ENDPOINTS.cabinet, { method: 'GET' }, jar, 'cabinet', errors) : { text: '' };
+        const diaryRes = wantDiary ? await safeLkFetch(ENDPOINTS.diary, { method: 'GET' }, jar, 'diary', errors) : { text: '' };
+        const msgInRes = wantMessages ? await safeLkFetch(ENDPOINTS.messagesIn, { method: 'GET' }, jar, 'messagesIn', errors) : { text: '' };
+        const msgOutRes = wantMessages ? await safeLkFetch(ENDPOINTS.messagesOut, { method: 'GET' }, jar, 'messagesOut', errors) : { text: '' };
+        const teachersRes = wantTeachers ? await safeLkFetch(ENDPOINTS.messageCreate, { method: 'GET' }, jar, 'teachers', errors) : { text: '' };
+        const filesRes = wantFiles ? await safeLkFetch(ENDPOINTS.groupFiles, { method: 'GET' }, jar, 'files', errors) : { text: '' };
 
         const messageBodies = {};
         if (wantMessages) {
@@ -311,11 +322,11 @@ export default {
           ]));
           const toFetch = allIds.filter((id) => !knownSet.has(id)).slice(0, MAX_NEW_MSG_BODIES);
           for (const id of toFetch) {
-            const r = await lkFetch(`${ENDPOINTS.messageView}?id=${encodeURIComponent(id)}&prosmotr`, {
+            const r = await safeLkFetch(`${ENDPOINTS.messageView}?id=${encodeURIComponent(id)}&prosmotr`, {
               method: 'POST',
               form: {},
               referer: ENDPOINTS.messagesIn
-            }, jar);
+            }, jar, `msg_${id}`, errors);
             if (r.text) messageBodies[id] = r.text;
           }
         }
@@ -323,9 +334,10 @@ export default {
         return jsonResponse({
           ok: true,
           cookies: serializeCookieJar(jar),
+          debug: { scope, ms: Date.now() - t0, errors },
           html: {
             cabinet: wantCabinet ? cabRes.text : '',
-            schedule: session.schedHtml || '',
+            schedule: wantSchedule ? (session.schedHtml || '') : '',
             diary: wantDiary ? diaryRes.text : '',
             messagesIn: wantMessages ? msgInRes.text : '',
             messagesOut: wantMessages ? msgOutRes.text : '',

@@ -237,41 +237,67 @@ async function runProxySync(scope = 'all', force = false) {
   }
 
   isSyncInFlight = true;
-  if (scope === 'all' || scope === 'schedule') {
-    scanningSemester = true;
-    scanStatus = 'Синхронизация с lk.sut.ru…';
-  }
-  runtimeStatus = 'Синхронизация с ЛК…';
-  triggerUiRefresh();
+  const steps = scope === 'all' ? ['schedule', 'diary', 'messages'] : [scope];
+  const stepLabels = {
+    schedule: 'Загрузка расписания…',
+    diary: 'Загрузка дневника…',
+    messages: 'Загрузка сообщений и файлов…',
+    teachers: 'Загрузка списка преподавателей…',
+    post_checkin: 'Обновление дневника и сообщений…'
+  };
 
+  let hadAnySuccess = false;
   try {
-    const mtimes = getSync('mtimes', {});
-    const teachers = getSync('messageTeachers', []);
-    const teachersStale = !teachers.length || (Date.now() - (mtimes.teachersSyncedAt || 0) > 7 * 86400 * 1000);
-    const prof = getSync('profile', {});
-    const needProfile = !prof.fio || !prof.group;
+    for (let s = 0; s < steps.length; s++) {
+      const curScope = steps[s];
+      scanningSemester = curScope === 'schedule' || scope === 'all';
+      scanStatus = stepLabels[curScope] || 'Синхронизация…';
+      runtimeStatus = scanStatus;
+      triggerUiRefresh();
 
-    const res = await callProxy('sync', {
-      scope,
-      knownIds: getKnownMessageIds(),
-      needTeachers: scope === 'teachers' || teachersStale,
-      needProfile
-    });
+      const mtimes = getSync('mtimes', {});
+      const teachers = getSync('messageTeachers', []);
+      const teachersStale = !teachers.length || (Date.now() - (mtimes.teachersSyncedAt || 0) > 7 * 86400 * 1000);
+      const prof = getSync('profile', {});
+      const needProfile = !prof.fio || !prof.group;
 
-    if (!res || !res.ok) {
-      const msg = (res && res.error) || 'Не удалось синхронизировать с ЛК';
-      setSync('serverWarning', msg);
-      runtimeStatus = msg;
-      appendLog(`Сбой синхронизации (${scope}): ${msg}`);
-    } else {
-      applySyncPayload({ html: res.html || {}, serverWarning: '' });
+      try {
+        const res = await callProxy('sync', {
+          scope: curScope,
+          knownIds: getKnownMessageIds(),
+          needTeachers: curScope === 'teachers' || (curScope === 'messages' && teachersStale),
+          needProfile
+        });
+
+        if (res && res.debug) {
+          const errs = Array.isArray(res.debug.errors) && res.debug.errors.length ? ` | err: ${res.debug.errors.join('; ')}` : '';
+          appendLog(`sync(${curScope}) за ${res.debug.ms}мс${errs}`);
+        }
+
+        if (!res || !res.ok) {
+          const msg = (res && res.error) || `Сбой ${curScope}`;
+          setSync('serverWarning', msg);
+          appendLog(`Сбой синхронизации (${curScope}): ${msg}`);
+        } else {
+          applySyncPayload({ html: res.html || {}, serverWarning: '' });
+          hadAnySuccess = true;
+          triggerUiRefresh();
+        }
+      } catch (stepErr) {
+        appendLog(`Ошибка sync (${curScope}): ${stepErr.message}`);
+      }
+
+      if (s < steps.length - 1) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+
+    if (hadAnySuccess) {
       if (scope === 'all') lastFullSyncAt = Date.now();
       runtimeStatus = 'Синхронизировано с ЛК';
+    } else {
+      runtimeStatus = 'Ошибка синхронизации';
     }
-  } catch (err) {
-    setSync('serverWarning', err.message || 'Нет связи с прокси');
-    runtimeStatus = 'Ошибка синхронизации';
-    appendLog(`Ошибка sync (${scope}): ${err.message}`);
   } finally {
     isSyncInFlight = false;
     scanningSemester = false;
