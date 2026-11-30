@@ -593,31 +593,42 @@ function buildBridgeObject() {
       if (isSyncInFlight) return;
       isSyncInFlight = true;
       scanningSemester = true;
-      scanStatus = 'Загрузка 18 недель семестра…';
       runtimeStatus = 'Сканирование семестра…';
-      triggerUiRefresh();
-      callProxy('scan_semester', {})
-        .then((res) => {
-          if (res && res.ok && Array.isArray(res.scheduleWeeks) && res.scheduleWeeks.length) {
-            applySyncPayload({ html: { scheduleWeeks: res.scheduleWeeks }, serverWarning: '' });
+      const chunks = [[1, 6], [7, 12], [13, 18]];
+      const allWeeks = [];
+
+      (async () => {
+        try {
+          for (let i = 0; i < chunks.length; i++) {
+            const [fromWeek, toWeek] = chunks[i];
+            scanStatus = `Загрузка семестра: недели ${fromWeek}–${toWeek} из 18…`;
+            triggerUiRefresh();
+            const res = await callProxy('scan_semester', { fromWeek, toWeek });
+            if (res && res.ok && Array.isArray(res.scheduleWeeks)) {
+              allWeeks.push(...res.scheduleWeeks);
+            } else if (res && res.error) {
+              appendLog(`Чанк ${fromWeek}-${toWeek}: ${res.error}`);
+            }
+          }
+          if (allWeeks.length) {
+            applySyncPayload({ html: { scheduleWeeks: allWeeks }, serverWarning: '' });
             runtimeStatus = 'Семестр загружен';
           } else {
-            const msg = (res && res.error) || 'Не удалось загрузить семестр';
+            const msg = 'Не удалось загрузить недели семестра';
             setSync('serverWarning', msg);
             runtimeStatus = msg;
           }
-        })
-        .catch((err) => {
+        } catch (err) {
           setSync('serverWarning', err.message || 'Ошибка сканирования');
           runtimeStatus = 'Ошибка сканирования';
           appendLog(`Ошибка scan_semester: ${err.message}`);
-        })
-        .finally(() => {
+        } finally {
           isSyncInFlight = false;
           scanningSemester = false;
           scanStatus = '';
           triggerUiRefresh();
-        });
+        }
+      })();
     },
 
     syncAll() {

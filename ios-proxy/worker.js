@@ -15,7 +15,7 @@ const ENDPOINTS = {
 const ALLOWED_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.github\.io$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
 const LOGIN_REQUIRED_RE = /autentification|name=["']users["']/i;
-const MAX_NEW_MSG_BODIES = 20;
+const MAX_NEW_MSG_BODIES = 8;
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
@@ -76,15 +76,15 @@ function mergeSetCookies(jar, headers) {
 async function decodeHtmlResponse(res) {
   const buf = await res.arrayBuffer();
   const ct = (res.headers.get('content-type') || '').toLowerCase();
-  const isWin1251Header = ct.includes('1251');
-  if (isWin1251Header) {
+  if (ct.includes('1251')) {
     return new TextDecoder('windows-1251').decode(buf);
   }
-  const utf8Text = new TextDecoder('utf-8').decode(buf);
-  if (/charset\s*=\s*windows-1251/i.test(utf8Text.slice(0, 1024))) {
+  // Проверяем только первые 512 байт вместо двойного декодирования всей страницы
+  const headProbe = new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(512, buf.byteLength)));
+  if (/charset\s*=\s*windows-1251/i.test(headProbe)) {
     return new TextDecoder('windows-1251').decode(buf);
   }
-  return utf8Text;
+  return new TextDecoder('utf-8').decode(buf);
 }
 
 async function lkFetch(url, { method = 'GET', form = null, referer = ENDPOINTS.cabinet } = {}, jar = {}) {
@@ -136,7 +136,8 @@ async function lkFetch(url, { method = 'GET', form = null, referer = ENDPOINTS.c
 }
 
 function stripHeavyTags(html) {
-  return String(html || '').replace(/<(head|script|style|noscript)[\s\S]*?<\/\1>/gi, '');
+  // Не тратим CPU Worker (лимит 10 мс) на тяжёлые регулярки — DOMParser на iPhone игнорирует script/style сам
+  return String(html || '');
 }
 
 async function performLogin(login, pass, jar) {
@@ -285,7 +286,7 @@ export default {
         }, 200, origin);
       }
 
-      // 5. Батч-синхронизация (1 вызов Worker на весь scope)
+      // 5. Батч-синхронизация (последовательно, чтобы не упираться в PHP-блокировку сессии lk.sut.ru и лимит CPU)
       if (action === 'sync') {
         const scope = String(body.scope || 'all');
         const knownSet = new Set(Array.isArray(body.knownIds) ? body.knownIds.map(String) : []);
@@ -295,14 +296,12 @@ export default {
         const wantFiles = scope === 'all' || scope === 'messages';
         const wantCabinet = scope === 'all' && body.needProfile;
 
-        const [cabRes, diaryRes, msgInRes, msgOutRes, teachersRes, filesRes] = await Promise.all([
-          wantCabinet ? lkFetch(ENDPOINTS.cabinet, { method: 'GET' }, jar) : Promise.resolve({ text: '' }),
-          wantDiary ? lkFetch(ENDPOINTS.diary, { method: 'GET' }, jar) : Promise.resolve({ text: '' }),
-          wantMessages ? lkFetch(ENDPOINTS.messagesIn, { method: 'GET' }, jar) : Promise.resolve({ text: '' }),
-          wantMessages ? lkFetch(ENDPOINTS.messagesOut, { method: 'GET' }, jar) : Promise.resolve({ text: '' }),
-          wantTeachers ? lkFetch(ENDPOINTS.messageCreate, { method: 'GET' }, jar) : Promise.resolve({ text: '' }),
-          wantFiles ? lkFetch(ENDPOINTS.groupFiles, { method: 'GET' }, jar) : Promise.resolve({ text: '' })
-        ]);
+        const cabRes = wantCabinet ? await lkFetch(ENDPOINTS.cabinet, { method: 'GET' }, jar) : { text: '' };
+        const diaryRes = wantDiary ? await lkFetch(ENDPOINTS.diary, { method: 'GET' }, jar) : { text: '' };
+        const msgInRes = wantMessages ? await lkFetch(ENDPOINTS.messagesIn, { method: 'GET' }, jar) : { text: '' };
+        const msgOutRes = wantMessages ? await lkFetch(ENDPOINTS.messagesOut, { method: 'GET' }, jar) : { text: '' };
+        const teachersRes = wantTeachers ? await lkFetch(ENDPOINTS.messageCreate, { method: 'GET' }, jar) : { text: '' };
+        const filesRes = wantFiles ? await lkFetch(ENDPOINTS.groupFiles, { method: 'GET' }, jar) : { text: '' };
 
         const messageBodies = {};
         if (wantMessages) {
@@ -311,62 +310,50 @@ export default {
             ...extractMessageIds(msgOutRes.text)
           ]));
           const toFetch = allIds.filter((id) => !knownSet.has(id)).slice(0, MAX_NEW_MSG_BODIES);
-          const bodyResults = await Promise.all(
-            toFetch.map((id) =>
-              lkFetch(`${ENDPOINTS.messageView}?id=${encodeURIComponent(id)}&prosmotr`, {
-                method: 'POST',
-                form: {},
-                referer: ENDPOINTS.messagesIn
-              }, jar).then((r) => [id, r.text])
-            )
-          );
-          bodyResults.forEach(([id, text]) => {
-            if (text) messageBodies[id] = text;
-          });
+          for (const id of toFetch) {
+            const r = await lkFetch(`${ENDPOINTS.messageView}?id=${encodeURIComponent(id)}&prosmotr`, {
+              method: 'POST',
+              form: {},
+              referer: ENDPOINTS.messagesIn
+            }, jar);
+            if (r.text) messageBodies[id] = r.text;
+          }
         }
 
         return jsonResponse({
           ok: true,
           cookies: serializeCookieJar(jar),
           html: {
-            cabinet: wantCabinet ? stripHeavyTags(cabRes.text) : '',
-            schedule: stripHeavyTags(session.schedHtml),
-            diary: wantDiary ? stripHeavyTags(diaryRes.text) : '',
-            messagesIn: wantMessages ? stripHeavyTags(msgInRes.text) : '',
-            messagesOut: wantMessages ? stripHeavyTags(msgOutRes.text) : '',
-            messageCreate: wantTeachers ? stripHeavyTags(teachersRes.text) : '',
+            cabinet: wantCabinet ? cabRes.text : '',
+            schedule: session.schedHtml || '',
+            diary: wantDiary ? diaryRes.text : '',
+            messagesIn: wantMessages ? msgInRes.text : '',
+            messagesOut: wantMessages ? msgOutRes.text : '',
+            messageCreate: wantTeachers ? teachersRes.text : '',
             messageBodies,
-            groupFiles: wantFiles ? stripHeavyTags(filesRes.text) : ''
+            groupFiles: wantFiles ? filesRes.text : ''
           }
         }, 200, origin);
       }
 
-      // 6. Сканирование всех 18 недель семестра (1 вызов Worker, батчами по 6 недель)
+      // 6. Сканирование недель семестра чанками (fromWeek..toWeek, по умолчанию 1..6)
       if (action === 'scan_semester') {
-        const totalWeeks = 18;
+        const fromW = Math.max(1, parseInt(body.fromWeek, 10) || 1);
+        const toW = Math.min(18, parseInt(body.toWeek, 10) || 6);
         const scheduleWeeks = [];
-        for (let startW = 1; startW <= totalWeeks; startW += 3) {
-          const batchNums = [];
-          for (let w = startW; w < startW + 3 && w <= totalWeeks; w++) batchNums.push(w);
-          const batchRes = await Promise.all(
-            batchNums.map(async (weekNum) => {
-              const url = `${ENDPOINTS.schedule}?week=${weekNum}`;
-              let r = await lkFetch(url, {
-                method: 'POST',
-                form: { week: String(weekNum) },
-                referer: ENDPOINTS.schedule
-              }, jar);
-              if (!r.text || LOGIN_REQUIRED_RE.test(r.text) || !/<t(able|r)/i.test(r.text)) {
-                r = await lkFetch(url, { method: 'GET', referer: ENDPOINTS.schedule }, jar);
-              }
-              return { weekNum, html: stripHeavyTags(r.text) };
-            })
-          );
-          batchRes.forEach((item) => {
-            if (item.html && /<t(able|r)/i.test(item.html)) {
-              scheduleWeeks.push(item);
-            }
-          });
+        for (let weekNum = fromW; weekNum <= toW; weekNum++) {
+          const url = `${ENDPOINTS.schedule}?week=${weekNum}`;
+          let r = await lkFetch(url, {
+            method: 'POST',
+            form: { week: String(weekNum) },
+            referer: ENDPOINTS.schedule
+          }, jar);
+          if (!r.text || LOGIN_REQUIRED_RE.test(r.text) || !/<t(able|r)/i.test(r.text)) {
+            r = await lkFetch(url, { method: 'GET', referer: ENDPOINTS.schedule }, jar);
+          }
+          if (r.text && /<t(able|r)/i.test(r.text)) {
+            scheduleWeeks.push({ weekNum, html: r.text });
+          }
         }
         return jsonResponse({
           ok: true,
