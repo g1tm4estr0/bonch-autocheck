@@ -162,7 +162,7 @@ async function callProxy(action, extra = {}) {
     try {
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify(payload)
       });
       if (res.status === 429 || res.status === 503 || res.status >= 500) {

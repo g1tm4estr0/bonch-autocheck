@@ -12,23 +12,21 @@ const ENDPOINTS = {
   groupFiles: `${LK_BASE}/cabinet/project/cabinet/forms/files_group_pr.php`
 };
 
-const ALLOWED_ORIGINS = new Set([
-  'https://daniitl.github.io',
-  'https://g1tm4estr0.github.io',
-  'http://localhost:8080',
-  'http://127.0.0.1:8080',
-  'http://localhost:5500',
-  'http://127.0.0.1:5500'
-]);
+const ALLOWED_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.github\.io$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
 const LOGIN_REQUIRED_RE = /autentification|name=["']users["']/i;
 const MAX_NEW_MSG_BODIES = 20;
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  return ALLOWED_ORIGIN_RE.test(origin);
+}
+
 function corsHeaders(origin) {
-  const allow = origin && ALLOWED_ORIGINS.has(origin) ? origin : 'https://daniitl.github.io';
+  const allow = origin && isAllowedOrigin(origin) ? origin : '*';
   return {
     'Access-Control-Allow-Origin': allow,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin'
@@ -111,7 +109,8 @@ async function lkFetch(url, { method = 'GET', form = null, referer = ENDPOINTS.c
       method: currentMethod,
       headers,
       body: currentBody,
-      redirect: 'manual'
+      redirect: 'manual',
+      signal: AbortSignal.timeout(12000)
     });
 
     mergeSetCookies(jar, res.headers);
@@ -188,17 +187,22 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
     }
 
+    if (request.method === 'GET') {
+      return jsonResponse({ ok: true, service: 'pulse-proxy' }, 200, origin);
+    }
+
     if (request.method !== 'POST') {
       return jsonResponse({ ok: false, error: 'Method not allowed' }, 405, origin);
     }
 
-    if (origin && !ALLOWED_ORIGINS.has(origin)) {
-      return jsonResponse({ ok: false, error: 'Origin not allowed' }, 403, origin);
+    if (origin && !isAllowedOrigin(origin)) {
+      return jsonResponse({ ok: false, error: `Origin not allowed: ${origin}` }, 403, origin);
     }
 
     let body;
     try {
-      body = await request.json();
+      const rawText = await request.text();
+      body = JSON.parse(rawText || '{}');
     } catch (e) {
       return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, origin);
     }
@@ -341,9 +345,9 @@ export default {
       if (action === 'scan_semester') {
         const totalWeeks = 18;
         const scheduleWeeks = [];
-        for (let startW = 1; startW <= totalWeeks; startW += 6) {
+        for (let startW = 1; startW <= totalWeeks; startW += 3) {
           const batchNums = [];
-          for (let w = startW; w < startW + 6 && w <= totalWeeks; w++) batchNums.push(w);
+          for (let w = startW; w < startW + 3 && w <= totalWeeks; w++) batchNums.push(w);
           const batchRes = await Promise.all(
             batchNums.map(async (weekNum) => {
               const url = `${ENDPOINTS.schedule}?week=${weekNum}`;
