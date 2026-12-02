@@ -137,19 +137,28 @@ public class AppStorage {
 
     public void saveUserConfig(String login, String pass, String interval, String mode) {
         JSONObject existing = getUserConfig();
+        String safeLogin = (login != null && !login.trim().isEmpty()) ? login.trim() : existing.optString("login", "");
+        String safePass = (pass != null && !pass.trim().isEmpty()) ? pass.trim() : existing.optString("password", "");
+        String safeInterval = (interval != null && !interval.trim().isEmpty()) ? interval.trim() : existing.optString("interval", "1");
+        String safeMode = (mode != null && !mode.trim().isEmpty()) ? mode.trim() : existing.optString("mode", "full_lesson");
         String autoUpd = existing.optString("autoUpdateHours", "2");
         String autoDelay = existing.optString("autoDelay", "random");
         boolean antiKick = existing.optBoolean("antiKick", true);
         String themeMode = existing.optString("themeMode", "light");
-        saveUserConfigComplete(login, pass, interval, mode, autoUpd, autoDelay, antiKick, themeMode);
+        saveUserConfigComplete(safeLogin, safePass, safeInterval, safeMode, autoUpd, autoDelay, antiKick, themeMode);
     }
 
     public void saveUserConfigFull(String login, String pass, String interval, String mode, String autoUpdateHours) {
         JSONObject existing = getUserConfig();
+        String safeLogin = (login != null && !login.trim().isEmpty()) ? login.trim() : existing.optString("login", "");
+        String safePass = (pass != null && !pass.trim().isEmpty()) ? pass.trim() : existing.optString("password", "");
+        String safeInterval = (interval != null && !interval.trim().isEmpty()) ? interval.trim() : existing.optString("interval", "1");
+        String safeMode = (mode != null && !mode.trim().isEmpty()) ? mode.trim() : existing.optString("mode", "full_lesson");
+        String safeAutoUpd = (autoUpdateHours != null && !autoUpdateHours.trim().isEmpty()) ? autoUpdateHours.trim() : existing.optString("autoUpdateHours", "2");
         String autoDelay = existing.optString("autoDelay", "random");
         boolean antiKick = existing.optBoolean("antiKick", true);
         String themeMode = existing.optString("themeMode", "light");
-        saveUserConfigComplete(login, pass, interval, mode, autoUpdateHours, autoDelay, antiKick, themeMode);
+        saveUserConfigComplete(safeLogin, safePass, safeInterval, safeMode, safeAutoUpd, autoDelay, antiKick, themeMode);
     }
 
     public void savePulseSettings(String autoDelay, boolean antiKick, String themeMode) {

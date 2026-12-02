@@ -37,11 +37,16 @@ function applyCatalogFromBridge(rawCatalog) {
     return;
   }
   SUBJECT_CATALOG = arr.map((item) => {
-    const types = [];
-    if (item.lecCount > 0) types.push('Лекция');
-    if (item.pracCount > 0) types.push('Практика');
-    if (item.labCount > 0) types.push('Лаба');
+    let types = Array.isArray(item.types)
+      ? item.types.map((t) => String(t || '').trim()).filter(Boolean)
+      : [];
+    if (!types.length) {
+      if (item.lecCount > 0) types.push('Лекция');
+      if (item.pracCount > 0) types.push('Практика');
+      if (item.labCount > 0) types.push('Лаба');
+    }
     if (!types.length) types.push('Лекция', 'Практика');
+    types = Array.from(new Set(types)).sort((a, b) => getLessonTypeOrder(a) - getLessonTypeOrder(b));
     return { name: item.subject || 'Предмет', types };
   });
 }
@@ -311,6 +316,8 @@ function applySemesterDaysFromBridge(rawDays) {
           end,
           subject: subj,
           type,
+          typeKey: l.typeKey || '',
+          isControl: typeof l.isControl === 'boolean' ? l.isControl : null,
           room,
           teacher,
           raspId: l.raspId || '',

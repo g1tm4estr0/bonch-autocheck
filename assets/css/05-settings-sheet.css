@@ -86,6 +86,30 @@
   color: var(--type-lab);
 }
 
+.toggle-chip.active.c-credit {
+  background: var(--type-credit-soft);
+  border-color: var(--type-credit-ring);
+  color: var(--type-credit);
+}
+
+.toggle-chip.active.c-diff-credit {
+  background: var(--type-diff-credit-soft);
+  border-color: var(--type-diff-credit-ring);
+  color: var(--type-diff-credit);
+}
+
+.toggle-chip.active.c-exam {
+  background: var(--type-exam-soft);
+  border-color: var(--type-exam-ring);
+  color: var(--type-exam);
+}
+
+.toggle-chip.active.c-consult {
+  background: var(--type-consult-soft);
+  border-color: var(--type-consult-ring);
+  color: var(--type-consult);
+}
+
 .account-card {
   display: flex;
   align-items: center;

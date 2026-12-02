@@ -174,8 +174,24 @@ function updateBadges() {
 
 function toggleMasterAutoCheck() {
   if (!requireBackendConnected()) return;
-  state.autoCheckEnabled = !state.autoCheckEnabled;
-  try { window.AndroidBridge.setAutoCheckEnabled(state.autoCheckEnabled); } catch (e) {}
+  const nextVal = !state.autoCheckEnabled;
+  let ok = true;
+  try {
+    const res = window.AndroidBridge.setAutoCheckEnabled(nextVal);
+    if (res === false) ok = false;
+  } catch (e) {
+    ok = false;
+  }
+  if (!ok && nextVal) {
+    state.autoCheckEnabled = false;
+    renderToday();
+    renderSchedule();
+    renderSettings();
+    showToast('Пароль не сохранён — войдите в аккаунт ЛК заново', 'error');
+    openAccountSheet();
+    return;
+  }
+  state.autoCheckEnabled = nextVal;
   renderToday();
   renderSchedule();
   renderSettings();

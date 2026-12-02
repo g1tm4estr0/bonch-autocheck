@@ -598,6 +598,26 @@
   color: var(--type-lab);
 }
 
+.type-credit {
+  background: var(--type-credit-soft);
+  color: var(--type-credit);
+}
+
+.type-diff-credit {
+  background: var(--type-diff-credit-soft);
+  color: var(--type-diff-credit);
+}
+
+.type-exam {
+  background: var(--type-exam-soft);
+  color: var(--type-exam);
+}
+
+.type-consult {
+  background: var(--type-consult-soft);
+  color: var(--type-consult);
+}
+
 /* Class Card */
 .class-list {
   display: flex;
@@ -648,6 +668,10 @@
 .class-card.bar-lecture::before { background: var(--type-lecture-bar); }
 .class-card.bar-practice::before { background: var(--type-practice-bar); }
 .class-card.bar-lab::before { background: var(--type-lab-bar); }
+.class-card.bar-credit::before { background: var(--type-credit-bar); }
+.class-card.bar-diff-credit::before { background: var(--type-diff-credit-bar); }
+.class-card.bar-exam::before { background: var(--type-exam-bar); }
+.class-card.bar-consult::before { background: var(--type-consult-bar); }
 
 .class-card.is-live {
   background: var(--surface-elevated);

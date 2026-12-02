@@ -148,10 +148,7 @@ function getAvailableLessonTypesForSubject(subjectName) {
     });
   });
 
-  const order = ['Лекция', 'Практика', 'Лаба'];
-  const ordered = order.filter((t) => found.has(t));
-  found.forEach((t) => { if (!ordered.includes(t)) ordered.push(t); });
-  return ordered;
+  return Array.from(found).sort((a, b) => getLessonTypeOrder(a) - getLessonTypeOrder(b));
 }
 
 function attachAutoGrowTextarea(el, maxHeight) {

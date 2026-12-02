@@ -475,6 +475,10 @@
 .dot-lecture { background: var(--type-lecture-bar); }
 .dot-practice { background: var(--type-practice-bar); }
 .dot-lab { background: var(--type-lab-bar); }
+.dot-credit { background: var(--type-credit-bar); }
+.dot-diff-credit { background: var(--type-diff-credit-bar); }
+.dot-exam { background: var(--type-exam-bar); }
+.dot-consult { background: var(--type-consult-bar); }
 
 .snap-wrap {
   position: relative;
@@ -1132,6 +1136,10 @@
 .mini-divider.bar-lecture { background: var(--type-lecture-bar); }
 .mini-divider.bar-practice { background: var(--type-practice-bar); }
 .mini-divider.bar-lab { background: var(--type-lab-bar); }
+.mini-divider.bar-credit { background: var(--type-credit-bar); }
+.mini-divider.bar-diff-credit { background: var(--type-diff-credit-bar); }
+.mini-divider.bar-exam { background: var(--type-exam-bar); }
+.mini-divider.bar-consult { background: var(--type-consult-bar); }
 
 .mini-info {
   flex: 1;

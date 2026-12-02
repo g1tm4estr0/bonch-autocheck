@@ -27,7 +27,82 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class ScheduleManager {
-    public static final int TOTAL_SEMESTER_WEEKS = 18;
+    public static final int INITIAL_SCAN_WEEKS = 18;
+    public static final int MAX_SCAN_WEEKS = 30;
+
+    private static final Pattern SMALL_TAG_PAT = Pattern.compile(
+        "<small[^>]*>(.*?)</small>",
+        Pattern.DOTALL | Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern SHOWWEEK_PAT = Pattern.compile(
+        "showweek\\d*\\s*\\(\\s*(\\d+)\\s*\\)",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static class LessonTypeInfo {
+        final String label;
+        final String typeKey;
+        final boolean isControl;
+
+        LessonTypeInfo(String label, String typeKey, boolean isControl) {
+            this.label = label;
+            this.typeKey = typeKey;
+            this.isControl = isControl;
+        }
+    }
+
+    private static LessonTypeInfo classifyLessonType(String rawType) {
+        String clean = rawType != null ? rawType.replaceAll("\\s+", " ").trim() : "";
+        if (clean.isEmpty()) {
+            return new LessonTypeInfo("Практика", "practice", false);
+        }
+        String low = clean.toLowerCase(Locale.ROOT).replace('ё', 'е');
+        if (low.contains("консультац")) {
+            return new LessonTypeInfo("Консультация", "consult", true);
+        }
+        if (low.contains("зачет с оценк") || low.contains("дифференцирован")) {
+            return new LessonTypeInfo("Зачёт с оценкой", "diff-credit", true);
+        }
+        if (low.contains("экзамен")) {
+            return new LessonTypeInfo("Экзамен", "exam", true);
+        }
+        if (low.contains("зачет")) {
+            return new LessonTypeInfo("Зачёт", "credit", true);
+        }
+        if (low.contains("защит") || low.contains("курсов") || low.contains("аттестац")) {
+            return new LessonTypeInfo(clean, "diff-credit", true);
+        }
+        if (low.contains("лабораторн")) {
+            return new LessonTypeInfo("Лаба", "lab", false);
+        }
+        if (low.contains("лекци")) {
+            return new LessonTypeInfo("Лекция", "lecture", false);
+        }
+        if (low.contains("практич") || low.contains("семинар")) {
+            return new LessonTypeInfo("Практика", "practice", false);
+        }
+        return new LessonTypeInfo(clean, "practice", false);
+    }
+
+    private static LessonTypeInfo detectLessonType(List<String> tds, int subjectCellIdx, String fullRowPlain) {
+        if (subjectCellIdx >= 0 && subjectCellIdx < tds.size()) {
+            Matcher sm = SMALL_TAG_PAT.matcher(tds.get(subjectCellIdx));
+            while (sm.find()) {
+                String inner = sm.group(1);
+                // Берём строго первую строку до <br> (дальше lk.sut.ru дописывает "занятие началось HH:MM")
+                String firstLine = inner.split("(?i)<br\\s*/?>")[0]
+                    .replaceAll("<[^>]+>", " ")
+                    .replace("&nbsp;", " ")
+                    .replaceAll("(?i)занятие\\s+началось.*", "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+                if (!firstLine.isEmpty()) {
+                    return classifyLessonType(firstLine);
+                }
+            }
+        }
+        return classifyLessonType(fullRowPlain);
+    }
     private static final String[] RU_DAYS_FULL = {
         "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"
     };
@@ -609,6 +684,8 @@ public class ScheduleManager {
     public static class ParsedRowDetails {
         public String subject = "Предмет";
         public String normType = "Практика";
+        public String typeKey = "practice";
+        public boolean isControl = false;
         public String teacher = "";
         public String room = "";
         public String ruleKey = "";
@@ -656,14 +733,10 @@ public class ScheduleManager {
         }
 
         String fullRowPlain = trInner.replaceAll("<[^>]+>", " ").replace("&nbsp;", " ").replaceAll("\\s+", " ").trim();
-        String lowerRow = fullRowPlain.toLowerCase(Locale.ROOT);
-        if (lowerRow.contains("лабораторн")) {
-            base.normType = "Лаба";
-        } else if (lowerRow.contains("лекци")) {
-            base.normType = "Лекция";
-        } else {
-            base.normType = "Практика";
-        }
+        LessonTypeInfo typeInfo = detectLessonType(tds, subjectCellIdx, fullRowPlain);
+        base.normType = typeInfo.label;
+        base.typeKey = typeInfo.typeKey;
+        base.isControl = typeInfo.isControl;
 
         if ("Предмет".equals(base.subject)) {
             for (int i = 0; i < tds.size(); i++) {
@@ -790,6 +863,8 @@ public class ScheduleManager {
                 ParsedRowDetails item = new ParsedRowDetails();
                 item.subject = v < boldSubjects.size() ? boldSubjects.get(v) : base.subject;
                 item.normType = base.normType;
+                item.typeKey = base.typeKey;
+                item.isControl = base.isControl;
                 item.teacher = v < foundTeachers.size() ? foundTeachers.get(v) : (foundTeachers.isEmpty() ? "" : foundTeachers.get(0));
                 item.room = v < foundRooms.size() ? foundRooms.get(v) : (foundRooms.isEmpty() ? "" : foundRooms.get(0));
                 item.ruleKey = item.subject + "||" + item.normType;
@@ -1175,6 +1250,8 @@ public class ScheduleManager {
                     item.put("endTime", endTime);
                     item.put("subjectTitle", structured.subject);
                     item.put("lessonType", structured.normType);
+                    item.put("typeKey", structured.typeKey);
+                    item.put("isControl", structured.isControl);
                     item.put("teacher", structured.teacher);
                     item.put("room", structured.room);
                     item.put("ruleKey", structured.ruleKey);
@@ -1353,6 +1430,8 @@ public class ScheduleManager {
         int lecCount = 0;
         int pracCount = 0;
         int labCount = 0;
+        int totalCount = 0;
+        Set<String> types = new LinkedHashSet<>();
         Set<String> teachers = new LinkedHashSet<>();
     }
 
@@ -1368,39 +1447,7 @@ public class ScheduleManager {
             return;
         }
 
-        ExecutorService pool = Executors.newFixedThreadPool(1);
         try {
-            final AtomicInteger loadedCount = new AtomicInteger(0);
-            List<Future<String>> futures = new ArrayList<>();
-
-            for (int w = 1; w <= TOTAL_SEMESTER_WEEKS; w++) {
-                final int weekNum = w;
-                futures.add(pool.submit(new Callable<String>() {
-                    @Override
-                    public String call() {
-                        try {
-                            int waitTicks = 0;
-                            while (pauseSemesterScan && waitTicks < 40) {
-                                Thread.sleep(300L);
-                                waitTicks++;
-                            }
-                            Thread.sleep(150L);
-                            String payload = "week=" + weekNum;
-                            String html = api.httpRequestFast("POST", SutApiClient.SCHEDULE_URL + "?" + payload, payload);
-                            if (!isValidScheduleHtml(html)) {
-                                html = api.httpRequestFast("GET", SutApiClient.SCHEDULE_URL + "?" + payload, null);
-                            }
-                            int done = loadedCount.incrementAndGet();
-                            daemon.onScanProgress(true, "Загрузка семестра: " + done + " из " + TOTAL_SEMESTER_WEEKS + "...");
-                            return html != null ? html : "";
-                        } catch (Exception e) {
-                            loadedCount.incrementAndGet();
-                            return "";
-                        }
-                    }
-                }));
-            }
-
             Pattern trPattern = Pattern.compile("<tr([^>]*)>(.*?)</tr>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
             Pattern dayNamePattern = Pattern.compile("(Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье)", Pattern.CASE_INSENSITIVE);
             Pattern dateValPattern = Pattern.compile("(\\d{1,2}\\.\\d{2}\\.\\d{2,4})");
@@ -1418,10 +1465,47 @@ public class ScheduleManager {
             Map<String, SubjectAgg> subjectMap = new LinkedHashMap<>();
             TreeMap<Long, JSONObject> allDaysMap = new TreeMap<>();
 
-            for (int idx = 0; idx < futures.size(); idx++) {
-                int week = idx + 1;
-                String html = futures.get(idx).get();
-                if (!isValidScheduleHtml(html)) continue;
+            int maxKnownWeek = INITIAL_SCAN_WEEKS;
+            int emptyAfterBase = 0;
+
+            for (int week = 1; week <= maxKnownWeek && week <= MAX_SCAN_WEEKS; week++) {
+                int waitTicks = 0;
+                while (pauseSemesterScan && waitTicks < 40) {
+                    Thread.sleep(300L);
+                    waitTicks++;
+                }
+                Thread.sleep(140L);
+
+                String payload = "week=" + week;
+                String html = "";
+                try {
+                    html = api.httpRequestFast("POST", SutApiClient.SCHEDULE_URL + "?" + payload, payload);
+                    if (!isValidScheduleHtml(html)) {
+                        html = api.httpRequestFast("GET", SutApiClient.SCHEDULE_URL + "?" + payload, null);
+                    }
+                } catch (Exception ignored) {}
+
+                if (html != null && !html.isEmpty()) {
+                    Matcher wmPag = SHOWWEEK_PAT.matcher(html);
+                    while (wmPag.find()) {
+                        try {
+                            int foundW = Integer.parseInt(wmPag.group(1));
+                            if (foundW > maxKnownWeek && foundW <= MAX_SCAN_WEEKS) {
+                                maxKnownWeek = foundW;
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+
+                daemon.onScanProgress(true, "Загрузка семестра: " + week + " из " + maxKnownWeek + "...");
+
+                if (!isValidScheduleHtml(html)) {
+                    if (week > INITIAL_SCAN_WEEKS) {
+                        emptyAfterBase++;
+                        if (emptyAfterBase >= 2) break;
+                    }
+                    continue;
+                }
 
                 Matcher trMatcher = trPattern.matcher(html);
                 Map<String, List<JSONObject>> weekLessonsByDate = new LinkedHashMap<>();
@@ -1516,9 +1600,11 @@ public class ScheduleManager {
                             agg.subject = det.subject;
                             subjectMap.put(det.subject, agg);
                         }
+                        agg.totalCount++;
+                        if (!det.normType.isEmpty()) agg.types.add(det.normType);
                         if ("Лекция".equals(det.normType)) agg.lecCount++;
                         else if ("Лаба".equals(det.normType)) agg.labCount++;
-                        else agg.pracCount++;
+                        else if ("Практика".equals(det.normType)) agg.pracCount++;
 
                         if (!det.teacher.isEmpty()) agg.teachers.add(det.teacher);
 
@@ -1565,6 +1651,8 @@ public class ScheduleManager {
                             lesObj.put("endTime", endTime);
                             lesObj.put("subjectTitle", det.subject);
                             lesObj.put("lessonType", det.normType);
+                            lesObj.put("typeKey", det.typeKey);
+                            lesObj.put("isControl", det.isControl);
                             lesObj.put("teacher", det.teacher);
                             lesObj.put("room", det.room);
                             lesObj.put("ruleKey", det.ruleKey);
@@ -1612,6 +1700,10 @@ public class ScheduleManager {
                         allDaysMap.put(dDate.getTime(), dayJson);
                         cal.add(Calendar.DAY_OF_MONTH, 1);
                     }
+                    emptyAfterBase = 0;
+                } else if (week > INITIAL_SCAN_WEEKS) {
+                    emptyAfterBase++;
+                    if (emptyAfterBase >= 2) break;
                 }
             }
 
@@ -1632,7 +1724,8 @@ public class ScheduleManager {
                 sObj.put("lecCount", agg.lecCount);
                 sObj.put("pracCount", agg.pracCount);
                 sObj.put("labCount", agg.labCount);
-                sObj.put("total", agg.lecCount + agg.pracCount + agg.labCount);
+                sObj.put("types", new JSONArray(agg.types));
+                sObj.put("total", agg.totalCount);
                 StringBuilder tb = new StringBuilder();
                 for (String t : agg.teachers) {
                     if (tb.length() > 0) tb.append(", ");
@@ -1644,13 +1737,11 @@ public class ScheduleManager {
 
             smartCatalogArray = newCatalog;
             storage.writeText(AppStorage.FILE_SMART_CATALOG, smartCatalogArray.toString());
-            storage.addLog("Семестр сохранён (" + smartCatalogArray.length() + " предм.)");
+            storage.addLog("Семестр сохранён (" + smartCatalogArray.length() + " предм., недель: " + maxKnownWeek + ")");
             daemon.onScanProgress(false, "Семестр сохранён");
         } catch (Exception e) {
             storage.addLog("Ошибка анализа семестра: " + e.getMessage());
             daemon.onScanProgress(false, "Ошибка анализа");
-        } finally {
-            pool.shutdownNow();
         }
     }
 }

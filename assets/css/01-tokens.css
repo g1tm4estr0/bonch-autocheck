@@ -33,6 +33,26 @@
   --type-lab-soft: rgba(239, 68, 68, 0.11);
   --type-lab-ring: rgba(239, 68, 68, 0.28);
 
+  --type-credit: #0f766e;
+  --type-credit-bar: #14b8a6;
+  --type-credit-soft: rgba(20, 184, 166, 0.13);
+  --type-credit-ring: rgba(20, 184, 166, 0.32);
+
+  --type-diff-credit: #b45309;
+  --type-diff-credit-bar: #f59e0b;
+  --type-diff-credit-soft: rgba(245, 158, 11, 0.14);
+  --type-diff-credit-ring: rgba(245, 158, 11, 0.34);
+
+  --type-exam: #be123c;
+  --type-exam-bar: #e11d48;
+  --type-exam-soft: rgba(225, 29, 72, 0.13);
+  --type-exam-ring: rgba(225, 29, 72, 0.34);
+
+  --type-consult: #4f46e5;
+  --type-consult-bar: #6366f1;
+  --type-consult-soft: rgba(99, 102, 241, 0.12);
+  --type-consult-ring: rgba(99, 102, 241, 0.30);
+
   --dock-bg: rgba(255, 255, 255, 0.82);
   --dock-pill: rgba(0, 0, 0, 0.06);
   --sheet-bg: #ffffff;
@@ -84,6 +104,26 @@
   --type-lab-bar: #ef4444;
   --type-lab-soft: rgba(239, 68, 68, 0.15);
   --type-lab-ring: rgba(239, 68, 68, 0.34);
+
+  --type-credit: #2dd4bf;
+  --type-credit-bar: #14b8a6;
+  --type-credit-soft: rgba(20, 184, 166, 0.17);
+  --type-credit-ring: rgba(45, 212, 191, 0.36);
+
+  --type-diff-credit: #fbbf24;
+  --type-diff-credit-bar: #f59e0b;
+  --type-diff-credit-soft: rgba(245, 158, 11, 0.17);
+  --type-diff-credit-ring: rgba(251, 191, 36, 0.36);
+
+  --type-exam: #fb7185;
+  --type-exam-bar: #f43f5e;
+  --type-exam-soft: rgba(244, 63, 94, 0.18);
+  --type-exam-ring: rgba(251, 113, 133, 0.38);
+
+  --type-consult: #818cf8;
+  --type-consult-bar: #6366f1;
+  --type-consult-soft: rgba(99, 102, 241, 0.17);
+  --type-consult-ring: rgba(129, 140, 248, 0.36);
 
   --dock-bg: rgba(22, 22, 30, 0.90);
   --dock-pill: rgba(255, 255, 255, 0.13);

@@ -370,7 +370,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void setAutoCheckEnabled(boolean enabled) {
+        public boolean setAutoCheckEnabled(boolean enabled) {
             if (enabled) {
                 JSONObject cfg = storage.getUserConfig();
                 String login = cfg.optString("login", "").trim();
@@ -378,16 +378,18 @@ public class MainActivity extends Activity {
                 if (login.isEmpty() || pass.isEmpty()) {
                     storage.setDaemonEnabled(false);
                     storage.addLog("Автоотметка не запущена: логин или пароль не сохранены. Войдите в аккаунт заново.");
-                    return;
+                    return false;
                 }
                 storage.setDaemonEnabled(true);
                 storage.addLog("Включение автоотметки...");
                 sendDaemonCommand("start");
                 requestBatteryOptimizationIfNeeded();
+                return true;
             } else {
                 storage.setDaemonEnabled(false);
                 storage.addLog("Отключение автоотметки...");
                 sendDaemonCommand("stop");
+                return true;
             }
         }
 
@@ -718,20 +720,26 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void checkSingleNow(String login, String password, String intervalStr, String mode) {
-            storage.saveUserConfig(login, password, intervalStr, mode);
+            if (login != null && !login.isEmpty() && password != null && !password.isEmpty()) {
+                storage.saveUserConfig(login, password, intervalStr, mode);
+            }
             requestBatteryOptimizationIfNeeded();
             sendDaemonCommand("check_single");
         }
 
         @JavascriptInterface
         public void checkNow(String login, String password, String intervalStr, String mode) {
-            storage.saveUserConfig(login, password, intervalStr, mode);
+            if (login != null && !login.isEmpty() && password != null && !password.isEmpty()) {
+                storage.saveUserConfig(login, password, intervalStr, mode);
+            }
             sendDaemonCommand("check_once");
         }
 
         @JavascriptInterface
         public void checkDiaryNow(String login, String password, String intervalStr, String mode) {
-            storage.saveUserConfig(login, password, intervalStr, mode);
+            if (login != null && !login.isEmpty() && password != null && !password.isEmpty()) {
+                storage.saveUserConfig(login, password, intervalStr, mode);
+            }
             sendDaemonCommand("check_diary_now");
         }
 

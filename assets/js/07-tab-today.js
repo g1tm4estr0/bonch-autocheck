@@ -508,10 +508,11 @@ function openSubjectHubSheet(subjectName, optionalTeacher, refDateStr, refStart,
   const subj = String(subjectName || '').trim();
   if (!subj) return;
   closeSheet();
-  const subjLow = subj.toLowerCase();
+  const subjNorm = normalizeSubjectName(subj);
   const flat = getAllDaysFlat();
 
-  const allOccurrences = [];
+  const exactOccurrences = [];
+  const fuzzyOccurrences = [];
   const teacherMap = {}; // surname -> { fullName, types: Set }
   const typesSet = new Set();
 
@@ -528,22 +529,31 @@ function openSubjectHubSheet(subjectName, optionalTeacher, refDateStr, refStart,
 
   flat.forEach((day, dayIdx) => {
     (day.lessons || []).forEach((l) => {
-      const ln = String(l.subject || '').trim().toLowerCase();
-      if (ln !== subjLow && !ln.includes(subjLow) && !subjLow.includes(ln)) return;
-      allOccurrences.push({ dayIdx, day, lesson: l });
-      regTeacher(l.teacher, l.type);
-      if (l.type) typesSet.add(l.type);
+      const ln = normalizeSubjectName(l.subject);
+      if (!ln) return;
+      if (ln === subjNorm) {
+        exactOccurrences.push({ dayIdx, day, lesson: l });
+      } else if (ln.includes(subjNorm) || subjNorm.includes(ln)) {
+        fuzzyOccurrences.push({ dayIdx, day, lesson: l });
+      }
     });
+  });
+
+  const allOccurrences = exactOccurrences.length ? exactOccurrences : fuzzyOccurrences;
+  allOccurrences.forEach((o) => {
+    regTeacher(o.lesson.teacher, o.lesson.type);
+    if (o.lesson.type) typesSet.add(o.lesson.type);
   });
 
   const teachersList = Object.values(teacherMap);
   const teacherNames = teachersList.map((t) => t.fullName);
   const nextMatch = findNextLessonForSubject(subj, refDateStr || '', refStart || '', filterType || '');
 
-  const diaryMatch = (state.diary || []).find((d) => {
-    const dn = String(d.subject || '').trim().toLowerCase();
-    return dn && (dn === subjLow || dn.includes(subjLow) || subjLow.includes(dn));
-  });
+  const diaryMatch = (state.diary || []).find((d) => normalizeSubjectName(d.subject) === subjNorm)
+    || (state.diary || []).find((d) => {
+      const dn = normalizeSubjectName(d.subject);
+      return dn && (dn.includes(subjNorm) || subjNorm.includes(dn));
+    });
   const diaryStats = diaryMatch ? getEffectiveSubjectAttendance(diaryMatch) : null;
   const diaryGrades = diaryMatch ? getSubjectGradeEntries(diaryMatch) : [];
   const nums = diaryGrades.map((g) => Number(g.value)).filter((n) => !Number.isNaN(n) && n >= 2 && n <= 5);
@@ -567,6 +577,32 @@ function openSubjectHubSheet(subjectName, optionalTeacher, refDateStr, refStart,
           <div class="row-title" style="font-size:13px;">Больше нет в этом семестре</div>
         </div>
       </div>`;
+
+  const diaryControls = diaryMatch ? getSubjectControls(diaryMatch) : [];
+  const controlOccurrences = allOccurrences.filter((o) => isControlLesson(o.lesson));
+  const controlsBlockHtml = controlOccurrences.length
+    ? `<div class="section-label" style="margin-bottom:8px;"><span>Зачёт и экзамен (${controlOccurrences.length})</span></div>
+       <div class="diary-detail-list" style="margin-bottom:14px;">${controlOccurrences.map((o) => {
+         const isPastCtrl = isLessonPast(o.day.dateStr, o.lesson.start, o.lesson.end);
+         const tKey = getTypeKey(o.lesson);
+         const matchedDiaryCtrl = diaryControls.find((c) => getTypeKey(c.type) === tKey && String(c.value || '').trim());
+         const resultChip = matchedDiaryCtrl ? formatControlChipHtml(matchedDiaryCtrl) : '';
+         return `
+           <div class="diary-detail-row tap" data-hub-day="${o.dayIdx}" style="padding:10px 12px;${isPastCtrl ? 'opacity:0.58;' : 'border-color:var(--type-' + tKey + '-ring);'}">
+             <div style="min-width:0;flex:1;">
+               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+                 <span class="type-pill type-${tKey}">${escapeHtml(o.lesson.type)}</span>
+                 ${resultChip}
+                 ${o.day.isToday ? '<span class="badge accent" style="padding:1px 7px;font-size:10.5px;">Сегодня</span>' : ''}
+               </div>
+               <div class="row-title tabular" style="font-size:13.5px;">${escapeHtml(o.day.weekday)}, ${escapeHtml(o.day.num)} ${escapeHtml(o.day.month)} · ${escapeHtml(o.lesson.start)}</div>
+               ${o.lesson.room ? `<div class="row-sub">${escapeHtml(o.lesson.room)}</div>` : ''}
+             </div>
+             <span class="badge ${isPastCtrl ? '' : 'accent'}">${isPastCtrl ? 'Прошло' : 'Перейти →'}</span>
+           </div>
+         `;
+       }).join('')}</div>`
+    : '';
 
   const statsHtml = (diaryStats || avgStr || (diaryMatch && diaryMatch.credit))
     ? `<div class="diary-kpi-chips" style="margin-bottom:14px;">
@@ -674,6 +710,7 @@ function openSubjectHubSheet(subjectName, optionalTeacher, refDateStr, refStart,
       </button>` : ''}
     </div>
     ${nextHtml}
+    ${controlsBlockHtml}
     ${statsHtml}
     ${teachersHtml}
     ${filesHtml}

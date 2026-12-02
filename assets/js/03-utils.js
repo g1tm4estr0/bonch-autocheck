@@ -2,10 +2,57 @@
 
 /* Date/time parsers, HTML escaping, initials/avatar helpers, and clipboard utilities */
 
-function getTypeKey(type) {
-  if (type === 'Лекция') return 'lecture';
-  if (type === 'Практика') return 'practice';
-  return 'lab';
+const LESSON_TYPE_REGISTRY = [
+  { key: 'lecture',     label: 'Лекция',          isControl: false, order: 1 },
+  { key: 'practice',    label: 'Практика',        isControl: false, order: 2 },
+  { key: 'lab',         label: 'Лаба',            isControl: false, order: 3 },
+  { key: 'consult',     label: 'Консультация',    isControl: true,  order: 4 },
+  { key: 'diff-credit', label: 'Зачёт с оценкой', isControl: true,  order: 5 },
+  { key: 'credit',      label: 'Зачёт',           isControl: true,  order: 6 },
+  { key: 'exam',        label: 'Экзамен',         isControl: true,  order: 7 }
+];
+
+const LESSON_TYPE_BY_KEY = LESSON_TYPE_REGISTRY.reduce((acc, item) => {
+  acc[item.key] = item;
+  return acc;
+}, {});
+
+function normalizeSubjectName(name) {
+  return String(name || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+}
+
+function getLessonTypeMeta(lessonOrType) {
+  if (lessonOrType && typeof lessonOrType === 'object') {
+    if (lessonOrType.typeKey && LESSON_TYPE_BY_KEY[lessonOrType.typeKey]) {
+      return LESSON_TYPE_BY_KEY[lessonOrType.typeKey];
+    }
+    return getLessonTypeMeta(lessonOrType.type || lessonOrType.lessonType || '');
+  }
+  const norm = normalizeSubjectName(lessonOrType);
+  if (!norm) return LESSON_TYPE_BY_KEY.practice;
+  if (LESSON_TYPE_BY_KEY[norm]) return LESSON_TYPE_BY_KEY[norm];
+  if (norm.includes('консультац')) return LESSON_TYPE_BY_KEY.consult;
+  if (norm.includes('зачет с оценк') || norm.includes('дифференцирован')) return LESSON_TYPE_BY_KEY['diff-credit'];
+  if (norm.includes('экзамен')) return LESSON_TYPE_BY_KEY.exam;
+  if (norm.includes('зачет')) return LESSON_TYPE_BY_KEY.credit;
+  if (norm.includes('лаб')) return LESSON_TYPE_BY_KEY.lab;
+  if (norm.includes('лекц')) return LESSON_TYPE_BY_KEY.lecture;
+  return LESSON_TYPE_BY_KEY.practice;
+}
+
+function getTypeKey(lessonOrType) {
+  return getLessonTypeMeta(lessonOrType).key;
+}
+
+function isControlLesson(lessonOrType) {
+  if (lessonOrType && typeof lessonOrType === 'object' && typeof lessonOrType.isControl === 'boolean') {
+    return lessonOrType.isControl;
+  }
+  return !!getLessonTypeMeta(lessonOrType).isControl;
+}
+
+function getLessonTypeOrder(lessonOrType) {
+  return getLessonTypeMeta(lessonOrType).order || 99;
 }
 
 function escapeHtml(s) {
