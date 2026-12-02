@@ -31,12 +31,12 @@ function getLessonTypeMeta(lessonOrType) {
   const norm = normalizeSubjectName(lessonOrType);
   if (!norm) return LESSON_TYPE_BY_KEY.practice;
   if (LESSON_TYPE_BY_KEY[norm]) return LESSON_TYPE_BY_KEY[norm];
-  if (norm.includes('консультац')) return LESSON_TYPE_BY_KEY.consult;
-  if (norm.includes('зачет с оценк') || norm.includes('дифференцирован')) return LESSON_TYPE_BY_KEY['diff-credit'];
-  if (norm.includes('экзамен')) return LESSON_TYPE_BY_KEY.exam;
-  if (norm.includes('зачет')) return LESSON_TYPE_BY_KEY.credit;
-  if (norm.includes('лаб')) return LESSON_TYPE_BY_KEY.lab;
-  if (norm.includes('лекц')) return LESSON_TYPE_BY_KEY.lecture;
+  if (norm.includes('консультац') || norm.includes('consult')) return LESSON_TYPE_BY_KEY.consult;
+  if (norm.includes('зачет с оценк') || norm.includes('дифференцирован') || norm.includes('differentiated')) return LESSON_TYPE_BY_KEY['diff-credit'];
+  if (norm.includes('экзамен') || /\bexam(ination)?\b/.test(norm)) return LESSON_TYPE_BY_KEY.exam;
+  if (norm.includes('зачет') || /\bcredit\b/.test(norm)) return LESSON_TYPE_BY_KEY.credit;
+  if (norm.includes('лаб') || norm.includes('laboratory') || /\blab\b/.test(norm)) return LESSON_TYPE_BY_KEY.lab;
+  if (norm.includes('лекц') || norm.includes('lecture')) return LESSON_TYPE_BY_KEY.lecture;
   return LESSON_TYPE_BY_KEY.practice;
 }
 
@@ -100,6 +100,55 @@ function isLessonPast(dateStr, start, end) {
   const sM = parseHmToMins(start);
   const eM = parseHmToMins(end) > 0 ? parseHmToMins(end) : (sM >= 0 ? sM + 95 : -1);
   return eM > 0 && nowMins > eM;
+}
+
+function pluralDaysRu(n) {
+  const abs = Math.abs(Number(n) || 0);
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'дней';
+  if (mod10 === 1) return 'день';
+  if (mod10 >= 2 && mod10 <= 4) return 'дня';
+  return 'дней';
+}
+
+function getControlDaysCountdown(dateStr) {
+  const d = parseDateStrToMidnight(dateStr);
+  if (!d) return { diffDays: 999, label: '' };
+  const now = new Date();
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const diffDays = Math.round((d.getTime() - todayMid.getTime()) / 86400000);
+  if (diffDays < 0) return { diffDays, label: 'Прошло' };
+  if (diffDays === 0) return { diffDays: 0, label: 'Сегодня' };
+  if (diffDays === 1) return { diffDays: 1, label: 'Завтра' };
+  return { diffDays, label: `Через ${diffDays} ${pluralDaysRu(diffDays)}` };
+}
+
+function getUpcomingControlEvents(maxDaysAhead) {
+  const flat = typeof getAllDaysFlat === 'function' ? getAllDaysFlat() : [];
+  if (!flat.length) return [];
+  const items = [];
+  flat.forEach((day, dayIdx) => {
+    const dt = parseDateStrToMidnight(day.dateStr);
+    if (!dt) return;
+    const countdown = getControlDaysCountdown(day.dateStr);
+    if (countdown.diffDays < 0) return;
+    if (typeof maxDaysAhead === 'number' && countdown.diffDays > maxDaysAhead) return;
+    (day.lessons || []).forEach((l) => {
+      if (!isControlLesson(l)) return;
+      if (isLessonPast(day.dateStr, l.start, l.end)) return;
+      items.push({
+        dayIdx,
+        day,
+        lesson: l,
+        typeKey: getTypeKey(l),
+        countdown,
+        sortTs: dt.getTime() + Math.max(0, parseHmToMins(l.start)) * 60000
+      });
+    });
+  });
+  items.sort((a, b) => a.sortTs - b.sortTs);
+  return items;
 }
 
 function getRealInitials(name) {

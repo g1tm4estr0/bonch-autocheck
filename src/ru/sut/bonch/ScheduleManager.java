@@ -34,6 +34,10 @@ public class ScheduleManager {
         "<small[^>]*>(.*?)</small>",
         Pattern.DOTALL | Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern ITALIC_TAG_PAT = Pattern.compile(
+        "<i[^>]*>(.*?)</i>",
+        Pattern.DOTALL | Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern SHOWWEEK_PAT = Pattern.compile(
         "showweek\\d*\\s*\\(\\s*(\\d+)\\s*\\)",
         Pattern.CASE_INSENSITIVE
@@ -51,34 +55,46 @@ public class ScheduleManager {
         }
     }
 
+    private static String extractCleanTypeLine(String rawInner) {
+        if (rawInner == null) return "";
+        return rawInner.split("(?i)<br\\s*/?>")[0]
+            .replaceAll("<[^>]+>", " ")
+            .replace("&nbsp;", " ")
+            .replaceAll("(?i)(занятие\\s+началось.*|the\\s+lesson\\s+started.*)", "")
+            .replaceAll("\\s+", " ")
+            .trim();
+    }
+
     private static LessonTypeInfo classifyLessonType(String rawType) {
         String clean = rawType != null ? rawType.replaceAll("\\s+", " ").trim() : "";
         if (clean.isEmpty()) {
             return new LessonTypeInfo("Практика", "practice", false);
         }
         String low = clean.toLowerCase(Locale.ROOT).replace('ё', 'е');
-        if (low.contains("консультац")) {
+        if (low.contains("консультац") || low.contains("consult")) {
             return new LessonTypeInfo("Консультация", "consult", true);
         }
-        if (low.contains("зачет с оценк") || low.contains("дифференцирован")) {
+        if (low.contains("зачет с оценк") || low.contains("дифференцирован")
+            || low.contains("differentiated") || low.contains("graded credit")) {
             return new LessonTypeInfo("Зачёт с оценкой", "diff-credit", true);
         }
-        if (low.contains("экзамен")) {
+        if (low.contains("экзамен") || low.matches(".*\\bexam(ination)?\\b.*")) {
             return new LessonTypeInfo("Экзамен", "exam", true);
         }
-        if (low.contains("зачет")) {
+        if (low.contains("зачет") || low.matches(".*\\bcredit\\b.*")) {
             return new LessonTypeInfo("Зачёт", "credit", true);
         }
-        if (low.contains("защит") || low.contains("курсов") || low.contains("аттестац")) {
+        if (low.contains("защит") || low.contains("курсов") || low.contains("аттестац")
+            || low.contains("coursework") || low.contains("defense")) {
             return new LessonTypeInfo(clean, "diff-credit", true);
         }
-        if (low.contains("лабораторн")) {
+        if (low.contains("лабораторн") || low.contains("laboratory") || low.matches(".*\\blab\\b.*")) {
             return new LessonTypeInfo("Лаба", "lab", false);
         }
-        if (low.contains("лекци")) {
+        if (low.contains("лекци") || low.contains("lecture")) {
             return new LessonTypeInfo("Лекция", "lecture", false);
         }
-        if (low.contains("практич") || low.contains("семинар")) {
+        if (low.contains("практич") || low.contains("семинар") || low.contains("practical") || low.contains("seminar")) {
             return new LessonTypeInfo("Практика", "practice", false);
         }
         return new LessonTypeInfo(clean, "practice", false);
@@ -86,22 +102,28 @@ public class ScheduleManager {
 
     private static LessonTypeInfo detectLessonType(List<String> tds, int subjectCellIdx, String fullRowPlain) {
         if (subjectCellIdx >= 0 && subjectCellIdx < tds.size()) {
-            Matcher sm = SMALL_TAG_PAT.matcher(tds.get(subjectCellIdx));
+            String cellHtml = tds.get(subjectCellIdx);
+            Matcher sm = SMALL_TAG_PAT.matcher(cellHtml);
             while (sm.find()) {
-                String inner = sm.group(1);
-                // Берём строго первую строку до <br> (дальше lk.sut.ru дописывает "занятие началось HH:MM")
-                String firstLine = inner.split("(?i)<br\\s*/?>")[0]
-                    .replaceAll("<[^>]+>", " ")
-                    .replace("&nbsp;", " ")
-                    .replaceAll("(?i)занятие\\s+началось.*", "")
-                    .replaceAll("\\s+", " ")
-                    .trim();
+                String firstLine = extractCleanTypeLine(sm.group(1));
                 if (!firstLine.isEmpty()) {
                     return classifyLessonType(firstLine);
                 }
             }
+            Matcher im = ITALIC_TAG_PAT.matcher(cellHtml);
+            while (im.find()) {
+                String firstLine = extractCleanTypeLine(im.group(1));
+                if (!firstLine.isEmpty()) {
+                    return classifyLessonType(firstLine);
+                }
+            }
+            String withoutBold = cellHtml.replaceAll("(?is)<(b|strong)[^>]*>.*?</\\1>", " ");
+            String leftover = extractCleanTypeLine(withoutBold);
+            if (!leftover.isEmpty()) {
+                return classifyLessonType(leftover);
+            }
         }
-        return classifyLessonType(fullRowPlain);
+        return new LessonTypeInfo("Практика", "practice", false);
     }
     private static final String[] RU_DAYS_FULL = {
         "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"
@@ -659,13 +681,13 @@ public class ScheduleManager {
     private static int dayNameToDowIdx(String dayName) {
         if (dayName == null) return -1;
         String low = dayName.toLowerCase(Locale.ROOT);
-        if (low.contains("понедельник")) return 0;
-        if (low.contains("вторник")) return 1;
-        if (low.contains("среда")) return 2;
-        if (low.contains("четверг")) return 3;
-        if (low.contains("пятница")) return 4;
-        if (low.contains("суббота")) return 5;
-        if (low.contains("воскресенье")) return 6;
+        if (low.contains("понедельник") || low.contains("monday")) return 0;
+        if (low.contains("вторник") || low.contains("tuesday")) return 1;
+        if (low.contains("среда") || low.contains("wednesday")) return 2;
+        if (low.contains("четверг") || low.contains("thursday")) return 3;
+        if (low.contains("пятница") || low.contains("friday")) return 4;
+        if (low.contains("суббота") || low.contains("saturday")) return 5;
+        if (low.contains("воскресенье") || low.contains("sunday")) return 6;
         return -1;
     }
 
@@ -1074,7 +1096,7 @@ public class ScheduleManager {
             }
 
             Pattern trPattern = Pattern.compile("<tr([^>]*)>(.*?)</tr>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Pattern dayNamePattern = Pattern.compile("(Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье)", Pattern.CASE_INSENSITIVE);
+            Pattern dayNamePattern = Pattern.compile("(Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)", Pattern.CASE_INSENSITIVE);
             Pattern dateValPattern = Pattern.compile("(\\d{1,2}\\.\\d{2}\\.\\d{2,4})");
             Pattern timePattern = Pattern.compile("([01]?\\d|2[0-3])[:.]([0-5]\\d)\\s*[-–—]\\s*([01]?\\d|2[0-3])[:.]([0-5]\\d)");
             Pattern pairNumPattern = Pattern.compile("^\\s*([1-7])\\s*(?:пара|\\(\\s*\\))", Pattern.CASE_INSENSITIVE);
@@ -1468,7 +1490,10 @@ public class ScheduleManager {
             int maxKnownWeek = INITIAL_SCAN_WEEKS;
             int emptyAfterBase = 0;
 
-            for (int week = 1; week <= maxKnownWeek && week <= MAX_SCAN_WEEKS; week++) {
+            for (int week = 1; week <= MAX_SCAN_WEEKS; week++) {
+                if (week > maxKnownWeek && emptyAfterBase >= 3) {
+                    break;
+                }
                 int waitTicks = 0;
                 while (pauseSemesterScan && waitTicks < 40) {
                     Thread.sleep(300L);
@@ -1497,12 +1522,13 @@ public class ScheduleManager {
                     }
                 }
 
-                daemon.onScanProgress(true, "Загрузка семестра: " + week + " из " + maxKnownWeek + "...");
+                int displayTotal = Math.max(maxKnownWeek, week);
+                daemon.onScanProgress(true, "Загрузка семестра: " + week + " из " + displayTotal + "...");
 
                 if (!isValidScheduleHtml(html)) {
                     if (week > INITIAL_SCAN_WEEKS) {
                         emptyAfterBase++;
-                        if (emptyAfterBase >= 2) break;
+                        if (emptyAfterBase >= 3 && week >= maxKnownWeek) break;
                     }
                     continue;
                 }
@@ -1668,7 +1694,12 @@ public class ScheduleManager {
                     }
                 }
 
-                if (anyDateInWeek != null) {
+                int weekLessonsCount = 0;
+                for (List<JSONObject> listForDay : weekLessonsByDate.values()) {
+                    if (listForDay != null) weekLessonsCount += listForDay.size();
+                }
+
+                if (anyDateInWeek != null && (week <= INITIAL_SCAN_WEEKS || weekLessonsCount > 0)) {
                     Calendar cal = Calendar.getInstance();
                     cal.setTime(anyDateInWeek);
                     cal.set(Calendar.HOUR_OF_DAY, 0);
@@ -1695,15 +1726,21 @@ public class ScheduleManager {
                         dayJson.put("title", RU_DAYS_FULL[dIdx] + " " + dStr);
                         dayJson.put("isOrange", todayStr.equals(dStr));
                         dayLessons = mergeDuplicateLessons(dayLessons);
-                    dayJson.put("lessons", new JSONArray(dayLessons));
+                        dayJson.put("lessons", new JSONArray(dayLessons));
 
                         allDaysMap.put(dDate.getTime(), dayJson);
                         cal.add(Calendar.DAY_OF_MONTH, 1);
                     }
-                    emptyAfterBase = 0;
+                    if (weekLessonsCount > 0) {
+                        emptyAfterBase = 0;
+                        if (week > maxKnownWeek) maxKnownWeek = week;
+                    } else if (week > INITIAL_SCAN_WEEKS) {
+                        emptyAfterBase++;
+                        if (emptyAfterBase >= 3 && week >= maxKnownWeek) break;
+                    }
                 } else if (week > INITIAL_SCAN_WEEKS) {
                     emptyAfterBase++;
-                    if (emptyAfterBase >= 2) break;
+                    if (emptyAfterBase >= 3 && week >= maxKnownWeek) break;
                 }
             }
 

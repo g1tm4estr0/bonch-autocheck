@@ -830,3 +830,78 @@
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+/* Control Lessons (Exam / Credit / Diff-Credit / Consult) on Today Tab */
+.class-card.is-control.control-exam {
+  background: linear-gradient(135deg, var(--type-exam-soft), var(--surface) 62%);
+  border-color: var(--type-exam-ring);
+}
+
+.class-card.is-control.control-credit {
+  background: linear-gradient(135deg, var(--type-credit-soft), var(--surface) 62%);
+  border-color: var(--type-credit-ring);
+}
+
+.class-card.is-control.control-diff-credit {
+  background: linear-gradient(135deg, var(--type-diff-credit-soft), var(--surface) 62%);
+  border-color: var(--type-diff-credit-ring);
+}
+
+.class-card.is-control.control-consult {
+  background: linear-gradient(135deg, var(--type-consult-soft), var(--surface) 62%);
+  border-color: var(--type-consult-ring);
+}
+
+.exam-upcoming-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exam-upcoming-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 15px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.exam-upcoming-row.control-exam { border-color: var(--type-exam-ring); }
+.exam-upcoming-row.control-credit { border-color: var(--type-credit-ring); }
+.exam-upcoming-row.control-diff-credit { border-color: var(--type-diff-credit-ring); }
+.exam-upcoming-row.control-consult { border-color: var(--type-consult-ring); }
+
+.exam-upcoming-bar {
+  width: 3px;
+  align-self: stretch;
+  min-height: 28px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.exam-upcoming-bar.bar-exam { background: var(--type-exam-bar); }
+.exam-upcoming-bar.bar-credit { background: var(--type-credit-bar); }
+.exam-upcoming-bar.bar-diff-credit { background: var(--type-diff-credit-bar); }
+.exam-upcoming-bar.bar-consult { background: var(--type-consult-bar); }
+
+.exam-upcoming-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 3px;
+}
+
+.exam-upcoming-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}

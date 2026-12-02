@@ -222,6 +222,31 @@ function renderToday() {
     `;
   }
 
+  const upcomingControls = getUpcomingControlEvents(14).filter((ev) => !ev.day.isToday);
+  if (upcomingControls.length) {
+    html += `
+      <div class="section-label">
+        <span>Ближайшие зачёты и экзамены</span>
+        <button type="button" class="pill-btn" id="todayOpenCalControlsBtn" style="height:24px;font-size:11px;padding:0 9px;">Календарь →</button>
+      </div>
+      <div class="exam-upcoming-list anim-in" style="margin-bottom:14px;">
+        ${upcomingControls.slice(0, 4).map((ev) => `
+          <div class="exam-upcoming-row tap control-${ev.typeKey}" data-jump-control-day="${ev.dayIdx}">
+            <div class="exam-upcoming-bar bar-${ev.typeKey}"></div>
+            <div style="min-width:0;flex:1;">
+              <div class="exam-upcoming-title">${escapeHtml(ev.lesson.subject)}</div>
+              <div class="exam-upcoming-sub tabular">
+                <span class="type-pill type-${ev.typeKey}">${escapeHtml(ev.lesson.type)}</span>
+                <span>${escapeHtml(ev.day.weekday.slice(0, 2))}, ${escapeHtml(ev.day.num)} ${escapeHtml(ev.day.month)} · ${escapeHtml(ev.lesson.start)}${ev.lesson.room && ev.lesson.room !== '—' ? ' · ' + escapeHtml(ev.lesson.room) : ''}</span>
+              </div>
+            </div>
+            <span class="badge ${ev.countdown.diffDays <= 2 ? 'warn' : 'accent'} tabular">${escapeHtml(ev.countdown.label)}</span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
   html += `
     <div class="section-label">
       <span>Пары сегодня</span>
@@ -246,7 +271,8 @@ function renderToday() {
       const isChecked = cls.status === 'checked';
       const isLive = cls.status === 'live';
       const autoOn = isClassAutoActive(cls);
-      const tKey = getTypeKey(cls.type);
+      const tKey = getTypeKey(cls);
+      const isCtrl = isControlLesson(cls);
       const attachedDls = todayAttachedByIdx[idx] || [];
       const hasMergedDl = attachedDls.length > 0;
       const mergedUrgent = hasMergedDl ? pickMostUrgentDeadlineInfo(attachedDls) : null;
@@ -259,6 +285,8 @@ function renderToday() {
         statusBadge = `<span class="badge warn"><span class="badge-dot"></span>Препод не начал пару</span>`;
       } else if (isLive) {
         statusBadge = `<span class="badge ink"><span class="badge-dot"></span>Идёт сейчас</span>`;
+      } else if (isCtrl) {
+        statusBadge = `<span class="type-pill type-${tKey}">${escapeHtml(cls.type)}</span>`;
       } else if (autoOn) {
         statusBadge = `<span class="badge accent">Авто</span>`;
       } else {
@@ -303,8 +331,9 @@ function renderToday() {
         : '';
 
       const mergedCls = hasMergedDl ? `dl-lesson-merged dl-stage-${mergedUrgent.stage}` : '';
+      const ctrlCls = isCtrl ? `is-control control-${tKey}` : '';
       html += `
-        <article class="class-card tap anim-in bar-${tKey} ${isLive ? 'is-live' : ''} ${pastCls} ${mergedCls}" style="--d:${Math.min(idx * 40, 200)}ms" data-open-class="${escapeHtml(cls.id)}">
+        <article class="class-card tap anim-in bar-${tKey} ${isLive ? 'is-live' : ''} ${pastCls} ${mergedCls} ${ctrlCls}" style="--d:${Math.min(idx * 40, 200)}ms" data-open-class="${escapeHtml(cls.id)}">
           ${mergedFlames}
           <div class="class-card-inner">
             <div class="class-top">
@@ -405,6 +434,18 @@ function renderToday() {
       e.stopPropagation();
       openDeadlineDetailSheet(el.dataset.openTodayDl);
     });
+  });
+
+  const openCalControlsBtn = $('todayOpenCalControlsBtn');
+  if (openCalControlsBtn) {
+    openCalControlsBtn.addEventListener('click', () => {
+      switchTab('schedule');
+      requestAnimationFrame(openScheduleCalendarSheet);
+    });
+  }
+
+  container.querySelectorAll('[data-jump-control-day]').forEach((row) => {
+    row.addEventListener('click', () => jumpToScheduleDay(Number(row.dataset.jumpControlDay)));
   });
 
   container.querySelectorAll('[data-open-class]').forEach((card) => {
@@ -580,29 +621,53 @@ function openSubjectHubSheet(subjectName, optionalTeacher, refDateStr, refStart,
 
   const diaryControls = diaryMatch ? getSubjectControls(diaryMatch) : [];
   const controlOccurrences = allOccurrences.filter((o) => isControlLesson(o.lesson));
-  const controlsBlockHtml = controlOccurrences.length
-    ? `<div class="section-label" style="margin-bottom:8px;"><span>Зачёт и экзамен (${controlOccurrences.length})</span></div>
+  const finalDiaryControls = diaryControls.filter((c) => c.type && c.type !== 'Аттестация');
+  let controlsBlockHtml = '';
+  if (controlOccurrences.length) {
+    controlsBlockHtml = `<div class="section-label" style="margin-bottom:8px;"><span>Зачёт и экзамен (${controlOccurrences.length})</span></div>
        <div class="diary-detail-list" style="margin-bottom:14px;">${controlOccurrences.map((o) => {
          const isPastCtrl = isLessonPast(o.day.dateStr, o.lesson.start, o.lesson.end);
          const tKey = getTypeKey(o.lesson);
+         const cd = getControlDaysCountdown(o.day.dateStr);
          const matchedDiaryCtrl = diaryControls.find((c) => getTypeKey(c.type) === tKey && String(c.value || '').trim());
          const resultChip = matchedDiaryCtrl ? formatControlChipHtml(matchedDiaryCtrl) : '';
+         const cdBadge = !isPastCtrl && cd.label
+           ? `<span class="badge ${cd.diffDays <= 2 ? 'warn' : 'accent'} tabular" style="padding:1px 7px;font-size:10.5px;">${escapeHtml(cd.label)}</span>`
+           : '';
          return `
-           <div class="diary-detail-row tap" data-hub-day="${o.dayIdx}" style="padding:10px 12px;${isPastCtrl ? 'opacity:0.58;' : 'border-color:var(--type-' + tKey + '-ring);'}">
+           <div class="diary-detail-row tap" data-hub-day="${o.dayIdx}" style="padding:10px 12px;${isPastCtrl ? 'opacity:0.58;' : 'background:var(--type-' + tKey + '-soft);border-color:var(--type-' + tKey + '-ring);'}">
              <div style="min-width:0;flex:1;">
-               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
                  <span class="type-pill type-${tKey}">${escapeHtml(o.lesson.type)}</span>
+                 ${cdBadge}
                  ${resultChip}
-                 ${o.day.isToday ? '<span class="badge accent" style="padding:1px 7px;font-size:10.5px;">Сегодня</span>' : ''}
                </div>
                <div class="row-title tabular" style="font-size:13.5px;">${escapeHtml(o.day.weekday)}, ${escapeHtml(o.day.num)} ${escapeHtml(o.day.month)} · ${escapeHtml(o.lesson.start)}</div>
-               ${o.lesson.room ? `<div class="row-sub">${escapeHtml(o.lesson.room)}</div>` : ''}
+               ${o.lesson.room && o.lesson.room !== '—' ? `<div class="row-sub">${escapeHtml(o.lesson.room)}</div>` : ''}
              </div>
              <span class="badge ${isPastCtrl ? '' : 'accent'}">${isPastCtrl ? 'Прошло' : 'Перейти →'}</span>
            </div>
          `;
-       }).join('')}</div>`
-    : '';
+       }).join('')}</div>`;
+  } else if (finalDiaryControls.length) {
+    controlsBlockHtml = `<div class="section-label" style="margin-bottom:8px;"><span>Зачёт и экзамен</span></div>
+       <div class="diary-detail-list" style="margin-bottom:14px;">${finalDiaryControls.map((c) => {
+         const tKey = getTypeKey(c.type);
+         const resultChip = String(c.value || '').trim() ? formatControlChipHtml(c) : '';
+         const dateText = c.date ? `${c.date}${c.dowFull ? ' · ' + c.dowFull : ''}` : 'Дата пока не назначена в расписании';
+         return `
+           <div class="diary-detail-row" style="padding:10px 12px;border-color:var(--type-${tKey}-ring);">
+             <div style="min-width:0;flex:1;">
+               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+                 <span class="type-pill type-${tKey}">${escapeHtml(c.label || c.type)}</span>
+                 ${resultChip}
+               </div>
+               <div class="row-sub tabular">${escapeHtml(dateText)}</div>
+             </div>
+           </div>
+         `;
+       }).join('')}</div>`;
+  }
 
   const statsHtml = (diaryStats || avgStr || (diaryMatch && diaryMatch.credit))
     ? `<div class="diary-kpi-chips" style="margin-bottom:14px;">
@@ -676,7 +741,7 @@ function openSubjectHubSheet(subjectName, optionalTeacher, refDateStr, refStart,
         </div>
         <div class="row-sub">${escapeHtml(o.lesson.room || '')}</div>
       </div>
-      <span class="type-pill type-${getTypeKey(o.lesson.type)}">${escapeHtml(o.lesson.type)}</span>
+      <span class="type-pill type-${getTypeKey(o.lesson)}">${escapeHtml(o.lesson.type)}</span>
     </div>
   `;
 
@@ -797,7 +862,7 @@ function openClassSheet(id) {
   if (!cls) return;
   const isChecked = cls.status === 'checked';
   const ruleOn = isSubjectTypeAuto(cls.subject, cls.type);
-  const tKey = getTypeKey(cls.type);
+  const tKey = getTypeKey(cls);
   const todayStr = getTodayDateStr();
   const nextMatch = findNextLessonForSubject(cls.subject, todayStr, cls.start, cls.type);
 

@@ -1289,3 +1289,106 @@
   line-height: 1.45;
   max-width: 260px;
 }
+
+/* Control Lessons in Schedule Feed & Calendar */
+.mini-lesson.is-control.control-exam {
+  background: linear-gradient(135deg, var(--type-exam-soft), var(--surface) 64%);
+  border-color: var(--type-exam-ring);
+}
+
+.mini-lesson.is-control.control-credit {
+  background: linear-gradient(135deg, var(--type-credit-soft), var(--surface) 64%);
+  border-color: var(--type-credit-ring);
+}
+
+.mini-lesson.is-control.control-diff-credit {
+  background: linear-gradient(135deg, var(--type-diff-credit-soft), var(--surface) 64%);
+  border-color: var(--type-diff-credit-ring);
+}
+
+.mini-lesson.is-control.control-consult {
+  background: linear-gradient(135deg, var(--type-consult-soft), var(--surface) 64%);
+  border-color: var(--type-consult-ring);
+}
+
+.cal-cell.has-control:not(.is-active) {
+  font-weight: 700;
+}
+
+.cal-cell.cal-control-exam:not(.is-active) {
+  background: var(--type-exam-soft);
+  border-color: var(--type-exam-ring);
+  color: var(--type-exam);
+}
+
+.cal-cell.cal-control-credit:not(.is-active) {
+  background: var(--type-credit-soft);
+  border-color: var(--type-credit-ring);
+  color: var(--type-credit);
+}
+
+.cal-cell.cal-control-diff-credit:not(.is-active) {
+  background: var(--type-diff-credit-soft);
+  border-color: var(--type-diff-credit-ring);
+  color: var(--type-diff-credit);
+}
+
+.cal-cell.cal-control-consult:not(.is-active) {
+  background: var(--type-consult-soft);
+  border-color: var(--type-consult-ring);
+  color: var(--type-consult);
+}
+
+.cal-session-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  scrollbar-width: none;
+}
+
+.cal-session-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.cal-session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.cal-session-chip.cal-control-exam {
+  background: var(--type-exam-soft);
+  border-color: var(--type-exam-ring);
+  color: var(--type-exam);
+}
+
+.cal-session-chip.cal-control-credit {
+  background: var(--type-credit-soft);
+  border-color: var(--type-credit-ring);
+  color: var(--type-credit);
+}
+
+.cal-session-chip.cal-control-diff-credit {
+  background: var(--type-diff-credit-soft);
+  border-color: var(--type-diff-credit-ring);
+  color: var(--type-diff-credit);
+}
+
+.cal-session-chip.cal-control-consult {
+  background: var(--type-consult-soft);
+  border-color: var(--type-consult-ring);
+  color: var(--type-consult);
+}

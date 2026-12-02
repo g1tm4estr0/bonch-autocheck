@@ -124,7 +124,8 @@ function renderSchedule() {
     });
 
     const renderedLessons = filtered.map((l, lIdx) => {
-      const tKey = getTypeKey(l.type);
+      const tKey = getTypeKey(l);
+      const isCtrl = isControlLesson(l);
       const lessonPast = isLessonPast(day.dateStr, l.start, l.end);
       const lessonGrades = findDiaryGradesForLesson(day.dateStr, l.subject);
       const absMeta = findDiaryAbsenceForLesson(day.dateStr, l.subject);
@@ -171,8 +172,9 @@ function renderSchedule() {
         : '';
 
       const mergedCls = hasMergedDl ? `dl-lesson-merged dl-stage-${mergedUrgent.stage}` : '';
+      const ctrlCls = isCtrl ? `is-control control-${tKey}` : '';
       return `
-        <div class="mini-lesson tap ${lessonPast && !hasMergedDl ? 'is-past' : ''} ${mergedCls}" data-sched-lesson="${encodeURIComponent(JSON.stringify(l))}">
+        <div class="mini-lesson tap ${lessonPast && !hasMergedDl ? 'is-past' : ''} ${mergedCls} ${ctrlCls}" data-sched-lesson="${encodeURIComponent(JSON.stringify(l))}">
           ${mergedFlames}
           <div class="mini-lesson-row">
             <div class="mini-time tabular">
@@ -634,7 +636,12 @@ function openScheduleCalendarSheet() {
 
           const isAct = gIdx === state.activeGlobalDayIdx;
           const isPast = !d.isToday && isDatePast(d.dateStr);
-          const lessonTypesList = (d.lessons || []).map((l) => getTypeKey(l.type)).slice(0, 5);
+          const dayLessons = d.lessons || [];
+          const lessonTypesList = dayLessons.map((l) => getTypeKey(l)).slice(0, 5);
+          const dayControls = dayLessons
+            .filter((l) => isControlLesson(l))
+            .sort((a, b) => getLessonTypeOrder(b) - getLessonTypeOrder(a));
+          const topControlKey = dayControls.length ? getTypeKey(dayControls[0]) : '';
           const hasNotes = state.notesEnabled && getNotesForDate(d.dateStr).length > 0;
           const hasDeadlines = getActiveDeadlinesForDate(d.dateStr).length > 0;
           const dots = lessonTypesList
@@ -643,8 +650,9 @@ function openScheduleCalendarSheet() {
             + (hasNotes ? '<span class="cal-dot dot-note"></span>' : '')
             + (hasDeadlines ? '<span class="cal-dot dot-deadline"></span>' : '');
 
+          const ctrlCellCls = topControlKey ? `has-control cal-control-${topControlKey}` : '';
           cells.push(`
-            <button class="cal-cell tabular ${isAct ? 'is-active' : ''} ${d.isToday ? 'is-today' : ''} ${isPast ? 'is-past' : ''}" data-cal-idx="${gIdx}" aria-label="${escapeHtml(d.weekday)}, ${dayNum} ${escapeHtml(MONTHS_GEN[curM] || '')}">
+            <button class="cal-cell tabular ${isAct ? 'is-active' : ''} ${d.isToday ? 'is-today' : ''} ${isPast ? 'is-past' : ''} ${ctrlCellCls}" data-cal-idx="${gIdx}" aria-label="${escapeHtml(d.weekday)}, ${dayNum} ${escapeHtml(MONTHS_GEN[curM] || '')}${topControlKey ? ' · ' + escapeHtml(dayControls[0].type) : ''}">
               <span>${dayNum}</span>
               <span class="cal-dots">${dots}</span>
             </button>
@@ -676,11 +684,24 @@ function openScheduleCalendarSheet() {
     }
   }
 
+  const calUpcomingControls = getUpcomingControlEvents();
+  const calSessionStripHtml = calUpcomingControls.length
+    ? `<div class="cal-session-strip" style="flex-shrink:0;">
+        ${calUpcomingControls.map((ev) => `
+          <button type="button" class="cal-session-chip tap cal-control-${ev.typeKey}" data-cal-idx="${ev.dayIdx}">
+            <span class="color-dot dot-${ev.typeKey}"></span>
+            <span class="tabular"><strong>${escapeHtml(ev.day.num)} ${escapeHtml(ev.day.month.slice(0, 3))}</strong> · ${escapeHtml(ev.lesson.type)} · ${escapeHtml(ev.lesson.subject)}</span>
+          </button>
+        `).join('')}
+      </div>`
+    : '';
+
   openSheet(`
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-shrink:0;">
       <div class="sheet-title" style="margin-bottom:0;">Календарь</div>
       <span class="badge accent tabular">${activeDay ? activeDay.week + ' нед. · ' + escapeHtml(activeDay.month) : ''}</span>
     </div>
+    ${calSessionStripHtml}
     <div class="cal-header-row" style="flex-shrink:0;">
       <span>Нед</span><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span style="opacity:0.5;">Вс</span>
     </div>
