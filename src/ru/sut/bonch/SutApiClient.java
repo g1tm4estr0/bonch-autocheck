@@ -31,6 +31,7 @@ public class SutApiClient {
     public static final String AUTH_URL = BASE_URL + "/lib/autentificationok.php";
     public static final String INI_URL = BASE_URL + "/ini.php";
     public static final String SCHEDULE_URL = BASE_URL + "/project/cabinet/forms/raspisanie.php";
+    public static final String CALENDAR_SCHEDULE_URL = BASE_URL + "/project/cabinet/forms/raspisanie_kalendar.php";
 
     // Подтверждённые реальные URL разделов ЛК СПбГУТ
     public static final String MESSAGE_IN_URL = BASE_URL + "/project/cabinet/forms/message.php?type=in";

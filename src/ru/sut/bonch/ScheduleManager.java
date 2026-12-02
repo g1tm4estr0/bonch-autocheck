@@ -85,6 +85,7 @@ public class ScheduleManager {
             return new LessonTypeInfo("Зачёт", "credit", true);
         }
         if (low.contains("защит") || low.contains("курсов") || low.contains("аттестац")
+            || low.contains("пересдач") || low.contains("комисс") || low.contains("вкр")
             || low.contains("coursework") || low.contains("defense")) {
             return new LessonTypeInfo(clean, "diff-credit", true);
         }
@@ -1744,6 +1745,9 @@ public class ScheduleManager {
                 }
             }
 
+            daemon.onScanProgress(true, "Загрузка зачётов и экзаменов...");
+            mergeMonthlyCalendarIntoSemester(api, storage, allDaysMap, subjectMap, todayStr);
+
             if (!allDaysMap.isEmpty()) {
                 JSONArray fullSemesterDays = new JSONArray();
                 for (JSONObject dObj : allDaysMap.values()) {
@@ -1779,6 +1783,251 @@ public class ScheduleManager {
         } catch (Exception e) {
             storage.addLog("Ошибка анализа семестра: " + e.getMessage());
             daemon.onScanProgress(false, "Ошибка анализа");
+        }
+    }
+
+    private void mergeMonthlyCalendarIntoSemester(
+        SutApiClient api,
+        AppStorage storage,
+        TreeMap<Long, JSONObject> allDaysMap,
+        Map<String, SubjectAgg> subjectMap,
+        String todayStr
+    ) {
+        SimpleDateFormat df = new SimpleDateFormat("dd.MM.yyyy", Locale.US);
+        SimpleDateFormat shortDateFmt = new SimpleDateFormat("dd.MM", Locale.US);
+
+        Pattern selMonthPat = Pattern.compile(
+            "<select[^>]*name=[\"']?month[\"']?[^>]*>.*?<option[^>]*value=[\"']?(\\d{1,2})[\"']?[^>]*selected",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE
+        );
+        Pattern selYearPat = Pattern.compile(
+            "<select[^>]*name=[\"']?year[\"']?[^>]*>.*?<option[^>]*value=[\"']?(\\d{4})[\"']?[^>]*selected",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE
+        );
+        Pattern trPat = Pattern.compile("<tr[^>]*>(.*?)</tr>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        Pattern tdPat = Pattern.compile("<td[^>]*>(.*?)</td>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        Pattern leadBoldNumPat = Pattern.compile("^\\s*(?:<[^>]+>\\s*)*<b[^>]*>\\s*(\\d{1,2})\\s*</b>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        Pattern calLessonPat = Pattern.compile(
+            "<b[^>]*>([^<]+)</b>\\s*<br\\s*/?>\\s*<i[^>]*>(.*?)</i>\\s*<br\\s*/?>(.*?)<b[^>]*>\\s*([01]?\\d|2[0-3])[:.]([0-5]\\d)\\s*[-–—]\\s*([01]?\\d|2[0-3])[:.]([0-5]\\d)\\s*</b>(.*?)(?=<b[^>]*>[^<]+</b>\\s*<br\\s*/?>\\s*<i[^>]*>|$)",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE
+        );
+
+        int mergedControls = 0;
+        int mergedTotal = 0;
+        Set<String> processedYearMonths = new HashSet<>();
+
+        Calendar baseCal = Calendar.getInstance();
+        for (int offset = 0; offset <= 2; offset++) {
+            try {
+                Calendar targetCal = (Calendar) baseCal.clone();
+                targetCal.set(Calendar.DAY_OF_MONTH, 1);
+                targetCal.add(Calendar.MONTH, offset);
+                int reqMonth = targetCal.get(Calendar.MONTH) + 1;
+                int reqYear = targetCal.get(Calendar.YEAR);
+
+                String payload = String.format(Locale.US, "month=%02d&year=%04d", reqMonth, reqYear);
+                String html = "";
+                try {
+                    html = api.httpRequestFast("POST", SutApiClient.CALENDAR_SCHEDULE_URL + "?" + payload, payload);
+                    if (html == null || !html.toLowerCase(Locale.ROOT).contains("<table")) {
+                        html = api.httpRequestFast("GET", SutApiClient.CALENDAR_SCHEDULE_URL + "?" + payload, null);
+                    }
+                } catch (Exception ignored) {}
+
+                if (html == null || !html.toLowerCase(Locale.ROOT).contains("<table")) {
+                    continue;
+                }
+
+                int actualMonth = reqMonth;
+                int actualYear = reqYear;
+                Matcher mm = selMonthPat.matcher(html);
+                if (mm.find()) {
+                    try { actualMonth = Integer.parseInt(mm.group(1)); } catch (Exception ignored) {}
+                }
+                Matcher ym = selYearPat.matcher(html);
+                if (ym.find()) {
+                    try { actualYear = Integer.parseInt(ym.group(1)); } catch (Exception ignored) {}
+                }
+
+                String ymKey = actualYear + "-" + actualMonth;
+                if (processedYearMonths.contains(ymKey)) continue;
+                processedYearMonths.add(ymKey);
+
+                Matcher trMat = trPat.matcher(html);
+                while (trMat.find()) {
+                    List<String> tds = new ArrayList<>();
+                    Matcher tdMat = tdPat.matcher(trMat.group(1));
+                    while (tdMat.find()) {
+                        tds.add(tdMat.group(1));
+                    }
+                    if (tds.size() < 7) continue;
+
+                    String weekPlain = tds.get(0).replaceAll("<[^>]+>", " ").replace("&nbsp;", " ").replaceAll("\\s+", "").trim();
+                    if (!weekPlain.matches("^\\d{1,2}$")) continue;
+                    int weekNum = Integer.parseInt(weekPlain);
+
+                    for (int col = 1; col < tds.size() && col <= 7; col++) {
+                        String cellHtml = tds.get(col);
+                        Matcher dayNumMat = leadBoldNumPat.matcher(cellHtml);
+                        if (!dayNumMat.find()) continue;
+                        int dayNum = Integer.parseInt(dayNumMat.group(1));
+                        String restHtml = cellHtml.substring(dayNumMat.end());
+                        if (!restHtml.toLowerCase(Locale.ROOT).contains("<i")) continue;
+
+                        Calendar dayCal = Calendar.getInstance();
+                        dayCal.clear();
+                        dayCal.set(actualYear, actualMonth - 1, dayNum, 0, 0, 0);
+                        dayCal.set(Calendar.MILLISECOND, 0);
+                        Date dDate = dayCal.getTime();
+                        int dowIdx = calcDowIdxFromDate(dDate);
+                        if (dowIdx < 0 || dowIdx >= 6) continue;
+
+                        String dStr = df.format(dDate);
+                        String dShortDate = shortDateFmt.format(dDate);
+
+                        List<JSONObject> parsedLessons = new ArrayList<>();
+                        Matcher lesMat = calLessonPat.matcher(restHtml);
+                        while (lesMat.find()) {
+                            String subject = lesMat.group(1)
+                                .replace("&nbsp;", " ")
+                                .replaceAll("\\s+", " ")
+                                .trim();
+                            String rawType = lesMat.group(2)
+                                .replaceAll("<[^>]+>", " ")
+                                .replace("&nbsp;", " ")
+                                .replaceAll("\\s+", " ")
+                                .trim();
+                            String teacher = lesMat.group(3)
+                                .replaceAll("<[^>]+>", " ")
+                                .replace("&nbsp;", " ")
+                                .replace(";", ",")
+                                .replaceAll("\\s*,\\s*", ", ")
+                                .replaceAll("\\s+", " ")
+                                .trim();
+                            String startTime = String.format(Locale.US, "%02d:%02d",
+                                Integer.parseInt(lesMat.group(4)), Integer.parseInt(lesMat.group(5)));
+                            String endTime = String.format(Locale.US, "%02d:%02d",
+                                Integer.parseInt(lesMat.group(6)), Integer.parseInt(lesMat.group(7)));
+                            String timeRange = startTime + "-" + endTime;
+
+                            String rawRoom = lesMat.group(8)
+                                .replaceAll("(?is)<small[^>]*>.*?</small>", " ")
+                                .replaceAll("(?i)<br\\s*/?>", " ")
+                                .replaceAll("<[^>]+>", " ")
+                                .replace("&nbsp;", " ")
+                                .replaceAll("\\s+", " ")
+                                .trim();
+                            String room = formatRoomClean(rawRoom);
+
+                            if (subject.isEmpty()) continue;
+
+                            LessonTypeInfo typeInfo = classifyLessonType(rawType);
+                            String ruleKey = subject + "||" + typeInfo.label;
+
+                            JSONObject lesObj = new JSONObject();
+                            lesObj.put("time", timeRange);
+                            lesObj.put("startTime", startTime);
+                            lesObj.put("endTime", endTime);
+                            lesObj.put("subjectTitle", subject);
+                            lesObj.put("lessonType", typeInfo.label);
+                            lesObj.put("typeKey", typeInfo.typeKey);
+                            lesObj.put("isControl", typeInfo.isControl);
+                            lesObj.put("teacher", teacher);
+                            lesObj.put("room", room);
+                            lesObj.put("ruleKey", ruleKey);
+                            lesObj.put("raspId", "");
+                            lesObj.put("weekId", "");
+                            lesObj.put("checked", false);
+                            lesObj.put("checkedBy", "");
+                            lesObj.put("waitingTeacher", false);
+                            lesObj.put("checkTime", "");
+                            lesObj.put("waitBtnTime", "");
+                            parsedLessons.add(lesObj);
+
+                            SubjectAgg agg = subjectMap.get(subject);
+                            if (agg == null) {
+                                agg = new SubjectAgg();
+                                agg.subject = subject;
+                                subjectMap.put(subject, agg);
+                            }
+                            if (!typeInfo.label.isEmpty()) agg.types.add(typeInfo.label);
+                            if (!teacher.isEmpty()) agg.teachers.add(teacher);
+                        }
+
+                        if (parsedLessons.isEmpty()) continue;
+
+                        JSONObject existingDay = allDaysMap.get(dDate.getTime());
+                        if (existingDay == null) {
+                            JSONObject dayJson = new JSONObject();
+                            dayJson.put("weekNum", weekNum);
+                            dayJson.put("dowIdx", dowIdx);
+                            dayJson.put("shortDow", RU_DAYS_SHORT[dowIdx]);
+                            dayJson.put("shortDate", dShortDate);
+                            dayJson.put("dateStr", dStr);
+                            dayJson.put("title", RU_DAYS_FULL[dowIdx] + " " + dStr);
+                            dayJson.put("isOrange", todayStr.equals(dStr));
+                            dayJson.put("lessons", new JSONArray(mergeDuplicateLessons(parsedLessons)));
+                            allDaysMap.put(dDate.getTime(), dayJson);
+                            for (JSONObject pl : parsedLessons) {
+                                mergedTotal++;
+                                if (pl.optBoolean("isControl", false)) mergedControls++;
+                            }
+                        } else {
+                            JSONArray existingArr = existingDay.optJSONArray("lessons");
+                            List<JSONObject> mergedList = new ArrayList<>();
+                            if (existingArr != null) {
+                                for (int k = 0; k < existingArr.length(); k++) {
+                                    JSONObject item = existingArr.optJSONObject(k);
+                                    if (item != null) mergedList.add(item);
+                                }
+                            }
+
+                            for (JSONObject calLes : parsedLessons) {
+                                String cStart = calLes.optString("startTime", "");
+                                String cSubj = calLes.optString("subjectTitle", "").trim().toLowerCase(Locale.ROOT);
+                                String cTeach = calLes.optString("teacher", "").trim().toLowerCase(Locale.ROOT);
+                                boolean matched = false;
+
+                                for (JSONObject ex : mergedList) {
+                                    String eStart = ex.optString("startTime", "");
+                                    String eSubj = ex.optString("subjectTitle", "").trim().toLowerCase(Locale.ROOT);
+                                    String eTeach = ex.optString("teacher", "").trim().toLowerCase(Locale.ROOT);
+                                    if (cStart.equals(eStart) && cSubj.equals(eSubj)
+                                        && (cTeach.isEmpty() || eTeach.isEmpty() || cTeach.equals(eTeach))) {
+                                        matched = true;
+                                        if (calLes.optBoolean("isControl", false) && !ex.optBoolean("isControl", false)) {
+                                            ex.put("lessonType", calLes.optString("lessonType", ""));
+                                            ex.put("typeKey", calLes.optString("typeKey", ""));
+                                            ex.put("isControl", true);
+                                            ex.put("ruleKey", calLes.optString("ruleKey", ""));
+                                            mergedControls++;
+                                        }
+                                        break;
+                                    }
+                                }
+
+                                if (!matched) {
+                                    mergedList.add(calLes);
+                                    mergedTotal++;
+                                    if (calLes.optBoolean("isControl", false)) mergedControls++;
+                                }
+                            }
+
+                            java.util.Collections.sort(mergedList, new java.util.Comparator<JSONObject>() {
+                                @Override
+                                public int compare(JSONObject a, JSONObject b) {
+                                    return a.optString("startTime", "").compareTo(b.optString("startTime", ""));
+                                }
+                            });
+                            existingDay.put("lessons", new JSONArray(mergeDuplicateLessons(mergedList)));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (mergedTotal > 0 || mergedControls > 0) {
+            storage.addLog("Помесячное расписание: добавлено пар " + mergedTotal + ", зачётов/экзаменов " + mergedControls);
         }
     }
 }
