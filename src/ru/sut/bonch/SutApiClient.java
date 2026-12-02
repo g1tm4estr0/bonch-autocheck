@@ -591,12 +591,24 @@ public class SutApiClient {
     public boolean sendAndVerifyOpenZan(String raspId, String weekId) {
         try {
             String payload = "open=1&rasp=" + raspId + "&week=" + weekId;
-            httpRequest("POST", SCHEDULE_URL + "?" + payload, payload);
-            String verifyHtml = httpRequest("POST", SCHEDULE_URL, "").toLowerCase(Locale.ROOT);
-            return verifyHtml.contains("присутств")
-                || verifyHtml.contains("отмечен")
-                || verifyHtml.contains("занятие началось")
-                || !verifyHtml.contains("open_zan(" + raspId);
+            String resp = httpRequest("POST", SCHEDULE_URL, payload);
+            if (resp != null && !resp.trim().isEmpty()) {
+                String respLow = resp.toLowerCase(Locale.ROOT);
+                if ((respLow.contains("вы присутствуете")
+                    || (respLow.contains("отмечен") && !respLow.contains("не отмечен")))
+                    && !respLow.contains("open_zan")) {
+                    return true;
+                }
+            }
+            String verifyHtml = httpRequest("POST", SCHEDULE_URL, "");
+            if (verifyHtml == null || verifyHtml.trim().length() < 50 || isLoginFormHtml(verifyHtml)) {
+                return false;
+            }
+            Pattern sameBtnPat = Pattern.compile(
+                "open_zan\\s*\\(\\s*['\"]?" + Pattern.quote(raspId) + "['\"]?\\s*,",
+                Pattern.CASE_INSENSITIVE
+            );
+            return !sameBtnPat.matcher(verifyHtml).find();
         } catch (Exception e) {
             return false;
         }

@@ -178,13 +178,15 @@ function renderToday() {
   const todayAttachedByIdx = {};
   const todayStandaloneDls = [];
   todayDeadlines.forEach((dl) => {
-    const matchIdx = todayList.findIndex((cls) => doesDeadlineMatchLesson(dl, cls));
-    if (matchIdx >= 0) {
-      if (!todayAttachedByIdx[matchIdx]) todayAttachedByIdx[matchIdx] = [];
-      todayAttachedByIdx[matchIdx].push(dl);
-    } else {
-      todayStandaloneDls.push(dl);
-    }
+    let matchedAny = false;
+    todayList.forEach((cls, idx) => {
+      if (doesDeadlineMatchLesson(dl, cls)) {
+        if (!todayAttachedByIdx[idx]) todayAttachedByIdx[idx] = [];
+        todayAttachedByIdx[idx].push(dl);
+        matchedAny = true;
+      }
+    });
+    if (!matchedAny) todayStandaloneDls.push(dl);
   });
 
   if (todayStandaloneDls.length) {
@@ -209,7 +211,7 @@ function renderToday() {
                 ${dl.details ? `<div class="dl-desc-preview">${escapeHtml(dl.details)}</div>` : ''}
                 <div class="dl-meta-row" style="margin-bottom:0;">
                   ${dl.subject ? `<span class="badge accent">${escapeHtml(dl.subject)}</span>` : '<span class="badge">Дедлайн</span>'}
-                  ${dl.lessonType ? `<span class="type-pill type-${getTypeKey(dl.lessonType)}">${escapeHtml(dl.lessonType)}</span>` : ''}
+                  ${renderDeadlineTypePillsHtml(dl)}
                   ${tasks.length ? `<span class="badge tabular">✓ ${doneCnt}/${tasks.length}</span>` : ''}
                 </div>
               </div>

@@ -461,7 +461,7 @@ function renderDiary() {
               <div class="dl-meta-row" style="margin-bottom:0;">
                 <span class="badge tabular">${escapeHtml(formatIsoDueShort(dl.dueDate))}</span>
                 ${dl.subject ? `<span class="badge accent">${escapeHtml(dl.subject)}</span>` : ''}
-                ${dl.lessonType ? `<span class="type-pill type-${getTypeKey(dl.lessonType)}">${escapeHtml(dl.lessonType)}</span>` : ''}
+                ${renderDeadlineTypePillsHtml(dl)}
                 ${tasks.length ? `<span class="badge tabular">✓ ${doneCnt}/${tasks.length}</span>` : ''}
               </div>
             </div>

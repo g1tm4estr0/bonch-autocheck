@@ -47,6 +47,7 @@ public class AppStorage {
     public static final String FILE_LOGS = "app_logs_v4.json";
     public static final String FILE_ENABLED_FLAG = "daemon_enabled.flag";
     public static final String FILE_CHECKED_TODAY = "checked_today_v4.json";
+    public static final String FILE_MSG_SEND_STATUS = "msg_send_status_v4.json";
 
     private final File filesDir;
     private final List<String> memoryLogs = new ArrayList<>();
@@ -365,6 +366,17 @@ public class AppStorage {
             JSONObject ep = getDiscoveredEndpoints();
             ep.put(key, url);
             writeText(FILE_ENDPOINTS, ep.toString());
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void saveMessageSendStatus(String requestId, String status, String error) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("requestId", requestId != null ? requestId : "");
+            obj.put("status", status != null ? status : "");
+            obj.put("error", error != null ? error : "");
+            obj.put("updatedAt", System.currentTimeMillis());
+            writeText(FILE_MSG_SEND_STATUS, obj.toString());
         } catch (Exception ignored) {}
     }
 

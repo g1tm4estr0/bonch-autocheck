@@ -95,7 +95,58 @@ function openSheet(html, opts) {
   sheet.setAttribute('aria-hidden', 'false');
 }
 
+function closeConfirmDialog() {
+  const el = $('pulseConfirmBackdrop');
+  if (!el) return;
+  el.classList.remove('open');
+  el.setAttribute('aria-hidden', 'true');
+}
+
+function confirmDeleteAction(opts) {
+  const o = opts || {};
+  let el = $('pulseConfirmBackdrop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'pulseConfirmBackdrop';
+    el.className = 'confirm-backdrop';
+    el.setAttribute('aria-hidden', 'true');
+    const host = ($('sheet') && $('sheet').parentElement) || document.body;
+    host.appendChild(el);
+  }
+
+  const title = o.title || 'Подтвердите удаление';
+  const message = o.message || 'Это действие нельзя отменить.';
+  const confirmLabel = o.confirmLabel || 'Удалить';
+  const cancelLabel = o.cancelLabel || 'Отмена';
+
+  el.innerHTML = `
+    <div class="confirm-dialog" role="alertdialog" aria-modal="true">
+      <div class="confirm-title">${escapeHtml(title)}</div>
+      <div class="confirm-sub">${escapeHtml(message)}</div>
+      <div class="confirm-actions">
+        <button type="button" class="full-btn secondary" id="pulseConfirmCancelBtn" style="flex:1;">${escapeHtml(cancelLabel)}</button>
+        <button type="button" class="full-btn danger-solid" id="pulseConfirmOkBtn" style="flex:1;">${escapeHtml(confirmLabel)}</button>
+      </div>
+    </div>
+  `;
+
+  el.onclick = (e) => {
+    if (e.target === el) closeConfirmDialog();
+  };
+  $('pulseConfirmCancelBtn').addEventListener('click', closeConfirmDialog);
+  $('pulseConfirmOkBtn').addEventListener('click', () => {
+    closeConfirmDialog();
+    if (typeof o.onConfirm === 'function') o.onConfirm();
+  });
+
+  requestAnimationFrame(() => {
+    el.classList.add('open');
+    el.setAttribute('aria-hidden', 'false');
+  });
+}
+
 function closeSheet() {
+  closeConfirmDialog();
   const sheet = $('sheet');
   sheet.style.transform = '';
   sheet.classList.remove('dragging', 'sheet-tall', 'sheet-fullscreen');

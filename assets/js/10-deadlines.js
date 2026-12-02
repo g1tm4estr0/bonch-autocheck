@@ -89,6 +89,21 @@ function getActiveDeadlinesForDate(dateStr) {
   return sortDeadlinesList(matches);
 }
 
+function getDeadlineLessonTypes(dl) {
+  if (!dl) return [];
+  if (Array.isArray(dl.lessonTypes) && dl.lessonTypes.length) {
+    return dl.lessonTypes.map((t) => String(t || '').trim()).filter(Boolean);
+  }
+  const single = String(dl.lessonType || '').trim();
+  return single ? [single] : [];
+}
+
+function renderDeadlineTypePillsHtml(dl) {
+  return getDeadlineLessonTypes(dl)
+    .map((tp) => `<span class="type-pill type-${getTypeKey(tp)}">${escapeHtml(tp)}</span>`)
+    .join('');
+}
+
 function doesDeadlineMatchLesson(dl, lesson) {
   if (!dl || !dl.subject || !lesson || !lesson.subject) return false;
   const ds = String(dl.subject).trim().toLowerCase().replace(/ё/g, 'е');
@@ -96,7 +111,8 @@ function doesDeadlineMatchLesson(dl, lesson) {
   if (!ds || !ls) return false;
   const subjMatch = ls === ds || ls.includes(ds) || ds.includes(ls);
   if (!subjMatch) return false;
-  if (dl.lessonType && String(lesson.type || '').trim() !== String(dl.lessonType).trim()) return false;
+  const dlTypes = getDeadlineLessonTypes(dl);
+  if (dlTypes.length && !dlTypes.includes(String(lesson.type || '').trim())) return false;
   return true;
 }
 
@@ -177,7 +193,7 @@ function openDateDeadlinesSheet(dateStr) {
               ${dl.details ? `<div class="dl-desc-preview">${escapeHtml(dl.details)}</div>` : ''}
               <div class="dl-meta-row" style="margin-bottom:0;">
                 ${dl.subject ? `<span class="badge accent">${escapeHtml(dl.subject)}</span>` : '<span class="badge">Дедлайн</span>'}
-                ${dl.lessonType ? `<span class="type-pill type-${getTypeKey(dl.lessonType)}">${escapeHtml(dl.lessonType)}</span>` : ''}
+                ${renderDeadlineTypePillsHtml(dl)}
                 ${tasks.length ? `<span class="badge tabular">✓ ${doneCnt}/${tasks.length}</span>` : ''}
               </div>
             </div>
@@ -652,7 +668,7 @@ function openDeadlineEditorSheet(editId) {
     : [];
   let editingDraftIdx = -1;
   let selSubject = existing ? (existing.subject || '') : '';
-  let selType = existing ? (existing.lessonType || '') : '';
+  let selTypes = existing ? getDeadlineLessonTypes(existing) : [];
 
   openSheet(`
     <div class="sheet-title">${existing ? 'Редактировать дедлайн' : 'Новый дедлайн'}</div>
@@ -680,7 +696,7 @@ function openDeadlineEditorSheet(editId) {
         </select>
       </div>
       <div class="field" id="dlTypeField" style="display:none;">
-        <label>Тип пары</label>
+        <label>Тип пары (можно выбрать несколько)</label>
         <div class="chip-group" id="dlTypeChips" style="margin-top:0;"></div>
       </div>
       <div class="field">
@@ -703,28 +719,35 @@ function openDeadlineEditorSheet(editId) {
     if (!field || !box) return;
     if (!selSubject) {
       field.style.display = 'none';
-      selType = '';
+      selTypes = [];
       return;
     }
     const availTypes = getAvailableLessonTypesForSubject(selSubject);
     if (!availTypes.length) {
       field.style.display = 'none';
-      selType = '';
+      selTypes = [];
       return;
     }
-    if (selType && !availTypes.includes(selType)) {
-      selType = '';
-    }
+    selTypes = selTypes.filter((tp) => availTypes.includes(tp));
     field.style.display = 'block';
+    const isAny = selTypes.length === 0;
     const options = [''].concat(availTypes);
     box.innerHTML = options.map((tp) => {
       const colorCls = tp ? `c-${getTypeKey(tp)}` : '';
       const dot = tp ? `<span class="color-dot dot-${getTypeKey(tp)}"></span>` : '';
-      return `<button type="button" class="toggle-chip ${colorCls} ${selType === tp ? 'active' : ''}" data-dl-type="${escapeHtml(tp)}">${dot}${tp || 'Любой'}</button>`;
+      const active = tp ? selTypes.includes(tp) : isAny;
+      return `<button type="button" class="toggle-chip ${colorCls} ${active ? 'active' : ''}" data-dl-type="${escapeHtml(tp)}">${dot}${tp || 'Любой'}</button>`;
     }).join('');
     box.querySelectorAll('[data-dl-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        selType = btn.dataset.dlType;
+        const val = btn.dataset.dlType;
+        if (!val) {
+          selTypes = [];
+        } else {
+          const idx = selTypes.indexOf(val);
+          if (idx >= 0) selTypes.splice(idx, 1);
+          else selTypes.push(val);
+        }
         renderTypeChips();
       });
     });
@@ -806,10 +829,21 @@ function openDeadlineEditorSheet(editId) {
     box.querySelectorAll('[data-rm-draft-task]').forEach((b) => {
       b.addEventListener('click', () => {
         const idx = Number(b.dataset.rmDraftTask);
-        draftTasks.splice(idx, 1);
-        if (editingDraftIdx === idx) editingDraftIdx = -1;
-        else if (editingDraftIdx > idx) editingDraftIdx -= 1;
-        renderDraftTasks();
+        const item = draftTasks[idx];
+        const preview = item && item.text
+          ? (item.text.length > 70 ? item.text.slice(0, 70) + '…' : item.text)
+          : 'Пункт чек-листа будет удалён.';
+        confirmDeleteAction({
+          title: 'Удалить подзадачу?',
+          message: preview,
+          confirmLabel: 'Удалить',
+          onConfirm: () => {
+            draftTasks.splice(idx, 1);
+            if (editingDraftIdx === idx) editingDraftIdx = -1;
+            else if (editingDraftIdx > idx) editingDraftIdx -= 1;
+            renderDraftTasks();
+          }
+        });
       });
     });
   }
@@ -883,13 +917,17 @@ function openDeadlineEditorSheet(editId) {
     const dueDate = $('dlDueInput').value;
     if (!title || !dueDate) return;
 
+    const finalTypes = selSubject ? selTypes.slice() : [];
+    const compatSingleType = finalTypes.length === 1 ? finalTypes[0] : '';
+
     if (!Array.isArray(state.deadlines)) state.deadlines = [];
     if (existing) {
       existing.title = title;
       existing.details = details;
       existing.dueDate = dueDate;
       existing.subject = selSubject;
-      existing.lessonType = selSubject ? selType : '';
+      existing.lessonTypes = finalTypes;
+      existing.lessonType = compatSingleType;
       existing.tasks = draftTasks;
     } else {
       state.deadlines.push({
@@ -898,7 +936,8 @@ function openDeadlineEditorSheet(editId) {
         details,
         dueDate,
         subject: selSubject,
-        lessonType: selSubject ? selType : '',
+        lessonTypes: finalTypes,
+        lessonType: compatSingleType,
         tasks: draftTasks,
         done: false,
         doneAt: 0,
@@ -949,7 +988,7 @@ function openDeadlineDetailSheet(dlId) {
     <div class="dl-meta-row" style="margin-bottom:12px;">
       <span class="badge tabular">До ${escapeHtml(formatIsoDueShort(dl.dueDate))}</span>
       ${dl.subject ? `<span class="badge accent">${escapeHtml(dl.subject)}</span>` : ''}
-      ${dl.lessonType ? `<span class="type-pill type-${getTypeKey(dl.lessonType)}">${escapeHtml(dl.lessonType)}</span>` : ''}
+      ${renderDeadlineTypePillsHtml(dl)}
     </div>
     ${dl.details ? `<div class="dl-detail-body">${escapeHtml(dl.details)}</div>` : ''}
     ${tasksHtml}
@@ -1090,12 +1129,19 @@ function openDeadlineDetailSheet(dlId) {
 
   $('editDeadlineBtn').addEventListener('click', () => openDeadlineEditorSheet(dlId));
   $('deleteDeadlineBtn').addEventListener('click', () => {
-    state.deadlines = (state.deadlines || []).filter((x) => x.id !== dlId);
-    persistDeadlines();
-    renderToday();
-    renderDiary();
-    renderSchedule();
-    closeSheet();
-    showToast('Дедлайн удалён');
+    confirmDeleteAction({
+      title: 'Удалить дедлайн?',
+      message: `«${dl.title}» будет удалён без возможности восстановления.`,
+      confirmLabel: 'Удалить',
+      onConfirm: () => {
+        state.deadlines = (state.deadlines || []).filter((x) => x.id !== dlId);
+        persistDeadlines();
+        renderToday();
+        renderDiary();
+        renderSchedule();
+        closeSheet();
+        showToast('Дедлайн удалён');
+      }
+    });
   });
 }

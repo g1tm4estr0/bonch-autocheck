@@ -23,6 +23,21 @@ import org.json.JSONObject;
 
 public class MessageManager {
     private long lastMessagesPollMillis = 0L;
+    private volatile String lastSendError = "";
+
+    public String getLastSendError() {
+        return lastSendError != null ? lastSendError : "";
+    }
+
+    private static String formatNetworkSendError(Exception e) {
+        if (e instanceof java.net.UnknownHostException) {
+            return "Нет подключения к интернету. Проверьте сеть и попробуйте снова.";
+        }
+        if (e instanceof java.net.SocketTimeoutException) {
+            return "Сервер lk.sut.ru не ответил вовремя. Попробуйте ещё раз.";
+        }
+        return "Не удалось подключиться к серверу lk.sut.ru.";
+    }
 
     // Точные паттерны строк lk.sut.ru: <tr id='tr_3908722'> и onclick="tr_click(3908722);"
     private static final Pattern TR_ID_PAT = Pattern.compile("id\\s*=\\s*['\"]?tr_(\\d+)['\"]?", Pattern.CASE_INSENSITIVE);
@@ -1067,12 +1082,17 @@ public class MessageManager {
         String filePath,
         String fileName
     ) {
+        lastSendError = "";
         String cleanText = replyText != null ? replyText.trim() : "";
         File attachFile = (filePath != null && !filePath.isEmpty()) ? new File(filePath) : null;
         boolean hasFile = attachFile != null && attachFile.exists() && attachFile.length() > 0;
 
-        if (cleanText.isEmpty() && !hasFile) return false;
+        if (cleanText.isEmpty() && !hasFile) {
+            lastSendError = "Введите текст или прикрепите файл.";
+            return false;
+        }
         if (hasFile && attachFile.length() > 5L * 1024L * 1024L) {
+            lastSendError = "Файл больше 5 МБ.";
             storage.addLog("Ошибка: файл больше 5 МБ");
             return false;
         }
@@ -1090,29 +1110,61 @@ public class MessageManager {
                 }
             }
 
-            if (targetThread == null) return false;
+            if (targetThread == null) {
+                lastSendError = "Диалог не найден.";
+                return false;
+            }
 
             String item = targetThread.optString("itemnumber", targetThread.optString("serverId", ""));
             String idinfo = targetThread.optString("idinfo", "0");
-            boolean sentToServer = false;
+            if (item.isEmpty()) {
+                lastSendError = "В этом диалоге пока нет входящего сообщения ЛК для ответа. Напишите через «Новое сообщение».";
+                storage.addLog("Ошибка отправки ответа: нет serverId для " + targetThread.optString("sender", ""));
+                return false;
+            }
 
-            if (!item.isEmpty() && (api.isAuthenticated() || api.authenticate(login, password, storage))) {
-                try {
-                    if (hasFile) {
-                        Map<String, String> fields = new LinkedHashMap<>();
-                        fields.put("id", idinfo);
-                        fields.put("item", item);
-                        fields.put("upload", "Загрузить");
-                        api.httpPostMultipart(SutApiClient.MESSAGE_READ_URL, fields, "userfile", attachFile, fileName);
-                    }
+            if (!api.isAuthenticated() && !api.authenticate(login, password, storage)) {
+                String authErr = api.getLastAuthError();
+                lastSendError = (authErr != null && !authErr.isEmpty()) ? authErr : "Не удалось подключиться к серверу lk.sut.ru.";
+                return false;
+            }
 
-                    String payload = "item=" + URLEncoder.encode(item, "UTF-8")
-                        + "&idinfo=" + URLEncoder.encode(idinfo, "UTF-8")
-                        + "&mes_otvet=" + URLEncoder.encode(cleanText, "UTF-8")
-                        + "&saveotv=1";
-                    String resp = api.httpRequest("POST", SutApiClient.MESSAGE_SEND_URL, payload);
-                    sentToServer = resp != null && !resp.toLowerCase(Locale.ROOT).contains("ошибка");
-                } catch (Exception ignored) {}
+            if (hasFile) {
+                Map<String, String> fields = new LinkedHashMap<>();
+                fields.put("id", idinfo);
+                fields.put("item", item);
+                fields.put("upload", "Загрузить");
+                String upResp = api.httpPostMultipart(SutApiClient.MESSAGE_READ_URL, fields, "userfile", attachFile, fileName);
+                if (upResp == null || isAuthExpiredHtml(upResp)) {
+                    lastSendError = "Не удалось загрузить файл на сервер lk.sut.ru.";
+                    storage.addLog("Ошибка загрузки файла в чат: " + targetThread.optString("sender", ""));
+                    return false;
+                }
+            }
+
+            String payload = "item=" + URLEncoder.encode(item, "UTF-8")
+                + "&idinfo=" + URLEncoder.encode(idinfo, "UTF-8")
+                + "&mes_otvet=" + URLEncoder.encode(cleanText, "UTF-8")
+                + "&saveotv=1";
+            String resp = api.httpRequest("POST", SutApiClient.MESSAGE_SEND_URL, payload);
+            if (isAuthExpiredHtml(resp)) {
+                api.invalidateSession();
+                if (api.authenticate(login, password, storage)) {
+                    resp = api.httpRequest("POST", SutApiClient.MESSAGE_SEND_URL, payload);
+                }
+            }
+
+            boolean sentToServer = resp != null
+                && !resp.trim().isEmpty()
+                && !isAuthExpiredHtml(resp)
+                && !resp.toLowerCase(Locale.ROOT).contains("ошибка");
+
+            if (!sentToServer) {
+                lastSendError = isAuthExpiredHtml(resp)
+                    ? "Сессия ЛК истекла. Нажмите «Повторить»."
+                    : "Сервер lk.sut.ru не подтвердил отправку. Попробуйте ещё раз.";
+                storage.addLog("⚠️ Ответ не отправлен (" + targetThread.optString("sender", "") + "): " + lastSendError);
+                return false;
             }
 
             long nowMs = System.currentTimeMillis();
@@ -1135,11 +1187,10 @@ public class MessageManager {
             sortThreadBubblesAndUpdateMeta(targetThread);
             storage.writeText(AppStorage.FILE_MESSAGES, arr.toString());
 
-            storage.addLog(sentToServer
-                ? ("📤 Ответ отправлен: " + targetThread.optString("sender", ""))
-                : ("📤 Ответ сохранён локально (проверьте ЛК): " + targetThread.optString("sender", "")));
+            storage.addLog("📤 Ответ отправлен: " + targetThread.optString("sender", ""));
             return true;
         } catch (Exception e) {
+            lastSendError = formatNetworkSendError(e);
             storage.addLog("Ошибка отправки сообщения: " + e.getMessage());
             return false;
         } finally {
@@ -1202,17 +1253,22 @@ public class MessageManager {
         File attachFile = (filePath != null && !filePath.isEmpty()) ? new File(filePath) : null;
         boolean hasFile = attachFile != null && attachFile.exists() && attachFile.length() > 0;
 
+        lastSendError = "";
         if (cleanAdresat.isEmpty() || "0".equals(cleanAdresat) || cleanTitle.isEmpty()) {
+            lastSendError = "Выберите преподавателя и укажите тему.";
             storage.addLog("Ошибка отправки: выберите преподавателя и укажите тему.");
             return false;
         }
         if (hasFile && attachFile.length() > 5L * 1024L * 1024L) {
+            lastSendError = "Файл больше 5 МБ.";
             storage.addLog("Ошибка: файл больше 5 МБ");
             return false;
         }
 
         try {
             if (!api.isAuthenticated() && !api.authenticate(login, password, storage)) {
+                String authErr = api.getLastAuthError();
+                lastSendError = (authErr != null && !authErr.isEmpty()) ? authErr : "Не удалось подключиться к серверу lk.sut.ru.";
                 storage.addLog("Ошибка входа в ЛК при отправке нового сообщения.");
                 return false;
             }
@@ -1226,11 +1282,13 @@ public class MessageManager {
                 String upResp = api.httpPostMultipart(
                     SutApiClient.MESSAGE_CREATE_URL, fields, "userfile", attachFile, fileName
                 );
-                if (upResp != null) {
-                    Matcher im = IDINFO_JSON_PAT.matcher(upResp);
-                    if (im.find()) {
-                        idinfo = im.group(1);
-                    }
+                if (upResp == null || isAuthExpiredHtml(upResp)) {
+                    lastSendError = "Не удалось загрузить файл на сервер lk.sut.ru.";
+                    return false;
+                }
+                Matcher im = IDINFO_JSON_PAT.matcher(upResp);
+                if (im.find()) {
+                    idinfo = im.group(1);
                 }
             }
 
@@ -1242,7 +1300,21 @@ public class MessageManager {
                 + "&saveotv=";
 
             String resp = api.httpRequest("POST", SutApiClient.MESSAGE_SEND_URL, payload);
-            boolean ok = resp != null && !resp.toLowerCase(Locale.ROOT).contains("ошибка");
+            if (isAuthExpiredHtml(resp)) {
+                api.invalidateSession();
+                if (api.authenticate(login, password, storage)) {
+                    resp = api.httpRequest("POST", SutApiClient.MESSAGE_SEND_URL, payload);
+                }
+            }
+            boolean ok = resp != null
+                && !resp.trim().isEmpty()
+                && !isAuthExpiredHtml(resp)
+                && !resp.toLowerCase(Locale.ROOT).contains("ошибка");
+            if (!ok) {
+                lastSendError = isAuthExpiredHtml(resp)
+                    ? "Сессия ЛК истекла. Нажмите «Повторить»."
+                    : "Сервер lk.sut.ru не подтвердил отправку сообщения.";
+            }
             String who = (adresatName != null && !adresatName.trim().isEmpty()) ? adresatName.trim() : ("ID " + cleanAdresat);
             if (ok) {
                 long nowMs = System.currentTimeMillis();
@@ -1310,6 +1382,7 @@ public class MessageManager {
                 : ("⚠️ Не удалось подтвердить отправку сообщения для " + who));
             return ok;
         } catch (Exception e) {
+            lastSendError = formatNetworkSendError(e);
             storage.addLog("Ошибка отправки нового сообщения: " + e.getMessage());
             return false;
         } finally {

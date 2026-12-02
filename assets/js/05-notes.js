@@ -145,10 +145,17 @@ function openSubjectNoteSheet(subjectName, onAfterSave) {
   const clearBtn = $('clearSubjNoteBtn');
   if (clearBtn) {
     clearBtn.addEventListener('click', () => {
-      setSubjectNote(subjectName, '');
-      closeSheet();
-      showToast('Заметка удалена');
-      if (typeof onAfterSave === 'function') onAfterSave();
+      confirmDeleteAction({
+        title: 'Удалить заметку?',
+        message: `Пометка для «${subjectName}» будет удалена.`,
+        confirmLabel: 'Удалить',
+        onConfirm: () => {
+          setSubjectNote(subjectName, '');
+          closeSheet();
+          showToast('Заметка удалена');
+          if (typeof onAfterSave === 'function') onAfterSave();
+        }
+      });
     });
   }
 
@@ -568,13 +575,25 @@ function openDayNotesSheet(dateStr, titleLabel) {
 
     $('sheetContent').querySelectorAll('[data-del-note]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (editingNoteId === btn.dataset.delNote) {
-          editingNoteId = null;
-          editingOrigText = '';
-        }
-        deleteDayNote(dateStr, btn.dataset.delNote);
-        renderSheetBody($('dayNoteInput') ? $('dayNoteInput').value : '');
-        showToast('Удалено');
+        const noteId = btn.dataset.delNote;
+        const target = getNotesForDate(dateStr).find((x) => x.id === noteId);
+        const preview = target && target.text
+          ? (target.text.length > 70 ? target.text.slice(0, 70) + '…' : target.text)
+          : 'Заметка будет удалена без возможности восстановления.';
+        confirmDeleteAction({
+          title: 'Удалить заметку?',
+          message: preview,
+          confirmLabel: 'Удалить',
+          onConfirm: () => {
+            if (editingNoteId === noteId) {
+              editingNoteId = null;
+              editingOrigText = '';
+            }
+            deleteDayNote(dateStr, noteId);
+            renderSheetBody($('dayNoteInput') ? $('dayNoteInput').value : '');
+            showToast('Удалено');
+          }
+        });
       });
     });
 

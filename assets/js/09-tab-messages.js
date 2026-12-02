@@ -247,6 +247,50 @@ function renderTeacherSubjectsPillsHtml(senderName) {
   `).join('')}</div>`;
 }
 
+let activeMsgSend = null;
+
+function clearActiveMsgSend() {
+  if (!activeMsgSend) return;
+  if (activeMsgSend.pollId) clearInterval(activeMsgSend.pollId);
+  if (activeMsgSend.timeoutId) clearTimeout(activeMsgSend.timeoutId);
+  activeMsgSend = null;
+}
+
+function startTrackedMessageSend(reqId, onOk, onError) {
+  clearActiveMsgSend();
+  activeMsgSend = {
+    reqId,
+    onOk,
+    onError,
+    pollId: setInterval(() => {
+      try { syncFromAndroid(false); } catch (e) {}
+    }, 650),
+    timeoutId: setTimeout(() => {
+      if (!activeMsgSend || activeMsgSend.reqId !== reqId) return;
+      const errCb = activeMsgSend.onError;
+      clearActiveMsgSend();
+      if (typeof errCb === 'function') {
+        errCb('Сервер lk.sut.ru не ответил вовремя. Проверьте подключение и попробуйте снова.');
+      }
+    }, 25000)
+  };
+}
+
+window.__pulseOnMsgSendStatus = function (reqId, status, errorMsg) {
+  if (!activeMsgSend || activeMsgSend.reqId !== reqId) return;
+  if (status === 'ok') {
+    const okCb = activeMsgSend.onOk;
+    clearActiveMsgSend();
+    if (typeof okCb === 'function') okCb();
+  } else if (status === 'error') {
+    const errCb = activeMsgSend.onError;
+    clearActiveMsgSend();
+    if (typeof errCb === 'function') {
+      errCb(errorMsg || 'Не удалось подключиться к серверу lk.sut.ru.');
+    }
+  }
+};
+
 function openComposeMessageSheet(preselectTeacherName) {
   if (!requireBackendConnected()) return;
   if (!state.messageTeachers.length && window.AndroidBridge.refreshMessageTeachers) {
@@ -254,6 +298,7 @@ function openComposeMessageSheet(preselectTeacherName) {
   }
 
   let pendingFile = null;
+  let isSending = false;
 
   function renderCompose() {
     const teachers = Array.isArray(state.messageTeachers) ? state.messageTeachers : [];
@@ -292,12 +337,16 @@ function openComposeMessageSheet(preselectTeacherName) {
           <button type="button" id="clearComposeFileBtn" style="border:none;background:transparent;color:var(--danger);font-size:14px;cursor:pointer;">✕</button>
         </div>
         <div class="row-sub" style="margin-bottom:12px;line-height:1.4;">В ЛК можно написать только преподавателям текущего семестра из расписания. Если нужного нет в списке — обратитесь к методисту факультета.</div>
+        <div id="composeSendError" class="send-error-banner" style="display:none;">
+          <span class="send-error-banner-text" id="composeSendErrorText"></span>
+          <button type="button" class="send-error-retry" id="composeRetryBtn">Повторить</button>
+        </div>
         <div style="display:flex;gap:8px;">
           <input type="file" id="composeFileInput" style="display:none;" />
           <button type="button" class="full-btn secondary" id="composeAttachBtn" style="flex:0 0 48px;padding:0;" aria-label="Прикрепить файл" title="Прикрепить файл (до 5 МБ)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
-          <button type="submit" class="full-btn accent" style="flex:1;">Отправить</button>
+          <button type="submit" class="full-btn accent" id="composeSubmitBtn" style="flex:1;">Отправить</button>
         </div>
       </form>
     `);
@@ -348,8 +397,46 @@ function openComposeMessageSheet(preselectTeacherName) {
     const checkMsgTitleLimit = attachCharLimitHint($('newMsgTitle'), $('newMsgTitleLimitHint'), 150);
     const checkMsgTextLimit = attachCharLimitHint($('newMsgText'), $('newMsgTextLimitHint'), 4000);
 
+    function setComposeError(msgText) {
+      const box = $('composeSendError');
+      const txt = $('composeSendErrorText');
+      if (!box || !txt) return;
+      if (msgText) {
+        txt.textContent = msgText;
+        box.style.display = 'flex';
+      } else {
+        txt.textContent = '';
+        box.style.display = 'none';
+      }
+    }
+
+    function setComposeSending(sending) {
+      isSending = sending;
+      const btn = $('composeSubmitBtn');
+      const attachBtn = $('composeAttachBtn');
+      if (btn) {
+        btn.disabled = sending;
+        btn.innerHTML = sending ? '<span class="spinner"></span>Отправка...' : 'Отправить';
+      }
+      if (attachBtn) attachBtn.disabled = sending;
+      ['newMsgTeacher', 'newMsgTitle', 'newMsgText'].forEach((fid) => {
+        const el = $(fid);
+        if (el) el.disabled = sending;
+      });
+    }
+
+    const retryBtn = $('composeRetryBtn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        const form = $('composeMsgForm');
+        if (form && !isSending) form.requestSubmit();
+      });
+    }
+
     $('composeMsgForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (isSending) return;
+      setComposeError('');
       if (!checkMsgTitleLimit() || !checkMsgTextLimit()) {
         showToast('Превышен лимит символов в сообщении', 'error');
         return;
@@ -373,19 +460,40 @@ function openComposeMessageSheet(preselectTeacherName) {
         return;
       }
 
-      if (window.AndroidBridge.sendNewMessage) {
-        const ok = window.AndroidBridge.sendNewMessage(
-          adresatId,
-          adresatName,
-          title,
-          body,
-          pendingFile ? pendingFile.name : '',
-          pendingFile ? pendingFile.base64 : ''
+      const fName = pendingFile ? pendingFile.name : '';
+      const fData = pendingFile ? pendingFile.base64 : '';
+
+      if (window.AndroidBridge && typeof window.AndroidBridge.sendNewMessageTracked === 'function') {
+        const reqId = 'new_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        setComposeSending(true);
+        startTrackedMessageSend(
+          reqId,
+          () => {
+            setComposeSending(false);
+            closeSheet();
+            syncFromAndroid(true);
+            showToast(`Сообщение отправлено: ${adresatName}`, 'success');
+          },
+          (errMsg) => {
+            setComposeSending(false);
+            setComposeError(errMsg);
+            showToast(errMsg, 'error');
+          }
         );
+        const queued = window.AndroidBridge.sendNewMessageTracked(reqId, adresatId, adresatName, title, body, fName, fData);
+        if (!queued) {
+          clearActiveMsgSend();
+          setComposeSending(false);
+          setComposeError('Не удалось подготовить сообщение к отправке.');
+          showToast('Не удалось отправить сообщение', 'error');
+        }
+      } else if (window.AndroidBridge && window.AndroidBridge.sendNewMessage) {
+        const ok = window.AndroidBridge.sendNewMessage(adresatId, adresatName, title, body, fName, fData);
         if (ok) {
           closeSheet();
           showToast(`Отправка: ${adresatName}`, 'success');
         } else {
+          setComposeError('Не удалось подключиться к серверу. Сообщение не отправлено.');
           showToast('Не удалось отправить сообщение', 'error');
         }
       }
@@ -460,6 +568,10 @@ function openMessageSheet(id) {
       <span id="pendingFileName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
       <button type="button" id="clearPendingFileBtn" style="border:none;background:transparent;color:var(--danger);font-size:14px;cursor:pointer;">✕</button>
     </div>
+    <div id="chatSendError" class="send-error-banner" style="display:none;flex-shrink:0;">
+      <span class="send-error-banner-text" id="chatSendErrorText"></span>
+      <button type="button" class="send-error-retry" id="chatRetryBtn">Повторить</button>
+    </div>
     <div class="char-limit-hint" id="chatInputLimitHint" style="padding:0 6px;"></div>
     <form class="chat-compose" id="chatForm" style="flex-shrink:0;">
       <input type="file" id="chatFileInput" style="display:none;" />
@@ -467,7 +579,7 @@ function openMessageSheet(id) {
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
       </button>
       <input type="text" id="chatInput" placeholder="Ответить..." autocomplete="off" />
-      <button type="submit" class="send-btn" aria-label="Отправить">
+      <button type="submit" class="send-btn" id="chatSendBtn" aria-label="Отправить">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
       </button>
     </form>
@@ -543,15 +655,86 @@ function openMessageSheet(id) {
   });
 
   const checkChatLimit = attachCharLimitHint($('chatInput'), $('chatInputLimitHint'), 2000);
+  const sendIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>';
+  let chatSending = false;
+
+  function setChatError(errText) {
+    const box = $('chatSendError');
+    const txt = $('chatSendErrorText');
+    if (!box || !txt) return;
+    if (errText) {
+      txt.textContent = errText;
+      box.style.display = 'flex';
+    } else {
+      txt.textContent = '';
+      box.style.display = 'none';
+    }
+  }
+
+  function setChatSending(sending) {
+    chatSending = sending;
+    const btn = $('chatSendBtn');
+    const inp = $('chatInput');
+    const att = $('attachFileBtn');
+    if (btn) {
+      btn.disabled = sending;
+      btn.innerHTML = sending ? '<span class="spinner"></span>' : sendIconSvg;
+    }
+    if (inp) inp.disabled = sending;
+    if (att) att.disabled = sending;
+  }
+
+  const chatRetryBtn = $('chatRetryBtn');
+  if (chatRetryBtn) {
+    chatRetryBtn.addEventListener('click', () => {
+      const form = $('chatForm');
+      if (form && !chatSending) form.requestSubmit();
+    });
+  }
+
   $('chatForm').addEventListener('submit', (e) => {
     e.preventDefault();
+    if (chatSending) return;
     if (!requireBackendConnected()) return;
+    setChatError('');
     if (!checkChatLimit()) {
       showToast('Сообщение слишком длинное (макс. 2000 симв.)', 'error');
       return;
     }
     const val = $('chatInput').value.trim();
     if (!val && !pendingFile) return;
+
+    const fName = pendingFile ? pendingFile.name : '';
+    const fData = pendingFile ? pendingFile.base64 : '';
+
+    if (window.AndroidBridge && typeof window.AndroidBridge.sendMessageTracked === 'function') {
+      const reqId = 'reply_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      setChatSending(true);
+      startTrackedMessageSend(
+        reqId,
+        () => {
+          setChatSending(false);
+          pendingFile = null;
+          syncFromAndroid(true);
+          openMessageSheet(id);
+          showToast('Сообщение отправлено', 'success');
+        },
+        (errMsg) => {
+          setChatSending(false);
+          setChatError(errMsg);
+          showToast(errMsg, 'error');
+        }
+      );
+      const queued = window.AndroidBridge.sendMessageTracked(reqId, msg.id, val, fName, fData);
+      if (!queued) {
+        clearActiveMsgSend();
+        setChatSending(false);
+        setChatError('Не удалось подготовить сообщение к отправке.');
+        showToast('Не удалось отправить сообщение', 'error');
+      }
+      return;
+    }
+
     const now = new Date();
     const t = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const dFull = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()} ${t}`;
@@ -568,7 +751,11 @@ function openMessageSheet(id) {
       } else {
         window.AndroidBridge.sendMessage(msg.id, val);
       }
-    } catch (err) {}
+    } catch (err) {
+      setChatError('Не удалось подключиться к серверу. Сообщение не отправлено.');
+      showToast('Ошибка отправки сообщения', 'error');
+      return;
+    }
     renderMessages();
     openMessageSheet(id);
     showToast('Сообщение отправлено', 'success');

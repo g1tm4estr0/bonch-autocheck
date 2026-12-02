@@ -612,6 +612,10 @@ function syncFromAndroid(force) {
     }
   }
 
+  if (st.msgSendReqId && typeof window.__pulseOnMsgSendStatus === 'function') {
+    window.__pulseOnMsgSendStatus(st.msgSendReqId, st.msgSendStatus || '', st.msgSendError || '');
+  }
+
   if (force || st.catMtime !== lastMtimes.cat) {
     lastMtimes.cat = st.catMtime || 0;
     try { applyCatalogFromBridge(bridgeRead('getCachedSmartCatalog', '[]')); } catch (e) {}

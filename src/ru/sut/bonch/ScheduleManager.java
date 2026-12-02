@@ -76,6 +76,7 @@ public class ScheduleManager {
     private void restoreCheckedTodayFromStorage(AppStorage storage) {
         try {
             String todayStr = new SimpleDateFormat("dd.MM.yyyy", Locale.US).format(new Date());
+            currentDayStamp = todayStr;
             JSONObject store = storage.getCheckedTodayStore(todayStr);
             JSONObject items = store.optJSONObject("items");
             if (items == null) return;
@@ -1003,6 +1004,7 @@ public class ScheduleManager {
             Pattern timePattern = Pattern.compile("([01]?\\d|2[0-3])[:.]([0-5]\\d)\\s*[-–—]\\s*([01]?\\d|2[0-3])[:.]([0-5]\\d)");
             Pattern pairNumPattern = Pattern.compile("^\\s*([1-7])\\s*(?:пара|\\(\\s*\\))", Pattern.CASE_INSENSITIVE);
             Pattern zanPattern = Pattern.compile("open_zan\\s*\\(\\s*['\"]?(\\d+)['\"]?\\s*,\\s*['\"]?(\\d+)['\"]?\\s*\\)");
+            Pattern updateZanPattern = Pattern.compile("update_zan\\s*\\(\\s*['\"]?(\\d+)['\"]?\\s*\\)", Pattern.CASE_INSENSITIVE);
             Pattern startedPattern = Pattern.compile("занятие\\s+началось\\s*(\\d{1,2}[:.]\\d{2})", Pattern.CASE_INSENSITIVE);
             Pattern waitBtnPattern = Pattern.compile("Кнопка\\s+появится\\s+в\\s*(\\d{1,2}[:.]\\d{2})", Pattern.CASE_INSENSITIVE);
             Pattern boldCheckPat = Pattern.compile("<(b|strong)[^>]*>.*[А-Яа-яЁёA-Za-z]{3,}.*</\\1>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
@@ -1116,6 +1118,7 @@ public class ScheduleManager {
                 Matcher zm = zanPattern.matcher(fullTrHtml);
                 String raspId = zm.find() ? zm.group(1) : null;
                 String weekId = (raspId != null) ? zm.group(2) : null;
+                boolean hasUpdateZan = updateZanPattern.matcher(fullTrHtml).find();
 
                 Matcher sm = startedPattern.matcher(rowText);
                 String startedAt = sm.find() ? sm.group(1) : null;
@@ -1123,69 +1126,32 @@ public class ScheduleManager {
                 String btnAppearTime = wm.find() ? wm.group(1) : null;
 
                 String lowerRow = rowText.toLowerCase(Locale.ROOT);
-                boolean alreadyInHtml = lowerRow.contains("вы присутствуете")
-                                     || lowerRow.contains("отмечен")
-                                     || lowerRow.contains("присутствует");
+                boolean alreadyInHtml = (!lowerRow.contains("не присутств") && (lowerRow.contains("вы присутствуете") || lowerRow.contains("присутствует")))
+                                     || (!lowerRow.contains("не отмечен") && lowerRow.contains("отмечен"));
                 boolean waitingForTeacher = !alreadyInHtml && raspId == null && (
                     lowerRow.contains("ждем начала")
                     || lowerRow.contains("ждём начала")
+                    || lowerRow.contains("ожидайте начала")
                     || lowerRow.contains("преподаватель не начал")
                     || lowerRow.contains("занятие не начато")
                     || lowerRow.contains("занятие не началось")
+                    || (hasUpdateZan && btnAppearTime == null)
                 );
 
                 for (ParsedRowDetails structured : variants) {
                     if ("Предмет".equals(structured.subject)) continue;
-                    boolean allowedBySmart = storage.isRuleAllowed(structured.ruleKey);
-                    boolean allowedBySubgroup = storage.isSubgroupAllowed(curDowIdx, startTime, structured.subject, structured.teacher, structured.room);
-
-                    if (allowedBySubgroup && daemonEnabled) {
-                        if (!allowedBySmart) {
-                            if (raspId != null && storage.isNotifySkippedEnabled() && todayStr.equals(curDateStr)) {
-                                String btnNotifyKey = "btn_" + todayStr + "_" + startTime + "_" + structured.ruleKey;
-                                if (!notifiedSkippedToday.contains(btnNotifyKey)) {
-                                    notifiedSkippedToday.add(btnNotifyKey);
-                                    String title = "🔔 Открылась отметка на паре (" + startTime + ")";
-                                    String msg = structured.subject + " (" + structured.normType + ") — кнопка появилась в ЛК, но автоотметка выключена.";
-                                    storage.addLog(title + ": " + msg);
-                                    NotificationHelper.sendAlert(ctx, title, msg);
-                                }
-                            }
-                            if (currentWindowStart != null && currentWindowStart.equals(startTime)) {
-                                completedWindowsToday.add(startTime);
-                                waitingTeacherToday.remove(startTime);
-                                checkInTimeByStart.put(startTime, "пропуск");
-                            }
-                        } else if (raspId != null && weekId != null && !alreadyInHtml && !markedRaspIdsToday.contains(raspId)) {
-                            if (isDelayElapsed(storage, startTime, raspId)) {
-                                if (api.sendAndVerifyOpenZan(raspId, weekId)) {
-                                    String nowStr = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
-                                    markedRaspIdsToday.add(raspId);
-                                    checkInTimeByStart.put(startTime, nowStr);
-                                    checkInByMap.put(startTime, "auto");
-                                    completedWindowsToday.add(startTime);
-                                    waitingTeacherToday.remove(startTime);
-                                    alreadyInHtml = true;
-                                    waitingForTeacher = false;
-                                    lastPollMarkedAny = true;
-                                    newlyChecked.add(structured.subject + " (" + structured.normType + ", в " + nowStr + ")");
-                                }
-                            }
-                        }
-                    }
 
                     JSONObject persistedRec = todayStr.equals(curDateStr)
                         ? storage.findCheckedTodayRecord(todayStr, startTime, structured.subject)
                         : null;
-                    boolean hasTimeAppeared = (startedAt != null && raspId == null && !waitingForTeacher);
+                    boolean hasTimeAppeared = (startedAt != null && raspId == null && !hasUpdateZan && !waitingForTeacher && !todayStr.equals(curDateStr));
                     boolean isLessonDone = alreadyInHtml
                                         || hasTimeAppeared
                                         || persistedRec != null
-                                        || (raspId != null && markedRaspIdsToday.contains(raspId))
-                                        || (todayStr.equals(curDateStr) && allowedBySubgroup && completedWindowsToday.contains(startTime));
+                                        || (raspId != null && markedRaspIdsToday.contains(raspId));
 
                     String displayCheckTime = persistedRec != null ? persistedRec.optString("time", "") : "";
-                    if (displayCheckTime.isEmpty() && checkInTimeByStart.containsKey(startTime)) {
+                    if (displayCheckTime.isEmpty() && todayStr.equals(curDateStr) && checkInTimeByStart.containsKey(startTime)) {
                         displayCheckTime = checkInTimeByStart.get(startTime);
                     }
                     if ((displayCheckTime == null || displayCheckTime.isEmpty()) && startedAt != null) {
@@ -1196,26 +1162,11 @@ public class ScheduleManager {
                     }
 
                     String checkedByVal = persistedRec != null ? persistedRec.optString("by", "") : "";
-                    if (checkedByVal.isEmpty() && checkInByMap.containsKey(startTime)) {
+                    if (checkedByVal.isEmpty() && todayStr.equals(curDateStr) && checkInByMap.containsKey(startTime)) {
                         checkedByVal = checkInByMap.get(startTime);
                     }
                     if (checkedByVal.isEmpty() && isLessonDone) {
                         checkedByVal = "auto";
-                    }
-
-                    if (todayStr.equals(curDateStr) && allowedBySubgroup) {
-                        if (isLessonDone) {
-                            completedWindowsToday.add(startTime);
-                            waitingTeacherToday.remove(startTime);
-                            if (displayCheckTime != null && !displayCheckTime.isEmpty()) {
-                                checkInTimeByStart.put(startTime, displayCheckTime);
-                            }
-                            storage.markCheckedToday(todayStr, startTime, structured.subject, displayCheckTime, checkedByVal, raspId);
-                        } else if (waitingForTeacher) {
-                            waitingTeacherToday.add(startTime);
-                        } else {
-                            waitingTeacherToday.remove(startTime);
-                        }
                     }
 
                     JSONObject item = new JSONObject();
@@ -1257,6 +1208,85 @@ public class ScheduleManager {
                     String dShortDate = shortDateFmt.format(dDate);
                     List<JSONObject> dayLessons = weekLessonsByDate.get(dStr);
                     if (dayLessons == null) dayLessons = new ArrayList<>();
+                    dayLessons = mergeDuplicateLessons(dayLessons);
+                    JSONArray lessonsArr = new JSONArray(dayLessons);
+
+                    // Автоотметку и статусы сегодняшнего дня выполняем после сбора всех строк дня,
+                    // чтобы точно знать, есть ли конфликт подгрупп в слоте.
+                    if (todayStr.equals(dStr)) {
+                        for (int k = 0; k < lessonsArr.length(); k++) {
+                            JSONObject les = lessonsArr.optJSONObject(k);
+                            if (les == null) continue;
+                            String st = les.optString("startTime", "");
+                            String subj = les.optString("subjectTitle", "");
+                            String lType = les.optString("lessonType", "");
+                            String teach = les.optString("teacher", "");
+                            String rm = les.optString("room", "");
+                            String rk = les.optString("ruleKey", "");
+                            String rId = les.optString("raspId", "");
+                            String wId = les.optString("weekId", "");
+                            boolean done = les.optBoolean("checked", false);
+                            boolean waitT = les.optBoolean("waitingTeacher", false);
+
+                            boolean allowedBySubgroup = !hasSlotCompetitor(lessonsArr, k)
+                                || storage.isSubgroupAllowed(dIdx, st, subj, teach, rm);
+                            if (!allowedBySubgroup) continue;
+
+                            boolean allowedBySmart = storage.isRuleAllowed(rk);
+
+                            if (daemonEnabled) {
+                                if (!allowedBySmart) {
+                                    if (!rId.isEmpty() && storage.isNotifySkippedEnabled()) {
+                                        String btnNotifyKey = "btn_" + todayStr + "_" + st + "_" + rk;
+                                        if (!notifiedSkippedToday.contains(btnNotifyKey)) {
+                                            notifiedSkippedToday.add(btnNotifyKey);
+                                            String title = "🔔 Открылась отметка на паре (" + st + ")";
+                                            String msg = subj + " (" + lType + ") — кнопка появилась в ЛК, но автоотметка выключена.";
+                                            storage.addLog(title + ": " + msg);
+                                            NotificationHelper.sendAlert(ctx, title, msg);
+                                        }
+                                    }
+                                    if (currentWindowStart != null && currentWindowStart.equals(st)) {
+                                        completedWindowsToday.add(st);
+                                        waitingTeacherToday.remove(st);
+                                        checkInTimeByStart.put(st, "пропуск");
+                                    }
+                                } else if (!rId.isEmpty() && !wId.isEmpty() && !done && !markedRaspIdsToday.contains(rId)) {
+                                    if (isDelayElapsed(storage, st, rId)) {
+                                        if (api.sendAndVerifyOpenZan(rId, wId)) {
+                                            String nowStr = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+                                            markedRaspIdsToday.add(rId);
+                                            checkInTimeByStart.put(st, nowStr);
+                                            checkInByMap.put(st, "auto");
+                                            completedWindowsToday.add(st);
+                                            waitingTeacherToday.remove(st);
+                                            done = true;
+                                            waitT = false;
+                                            lastPollMarkedAny = true;
+                                            les.put("checked", true);
+                                            les.put("waitingTeacher", false);
+                                            les.put("checkTime", nowStr);
+                                            les.put("checkedBy", "auto");
+                                            newlyChecked.add(subj + " (" + lType + ", в " + nowStr + ")");
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (done) {
+                                String ct = les.optString("checkTime", "");
+                                String by = les.optString("checkedBy", "auto");
+                                completedWindowsToday.add(st);
+                                waitingTeacherToday.remove(st);
+                                if (!ct.isEmpty()) checkInTimeByStart.put(st, ct);
+                                storage.markCheckedToday(todayStr, st, subj, ct, by, rId);
+                            } else if (waitT) {
+                                waitingTeacherToday.add(st);
+                            } else {
+                                waitingTeacherToday.remove(st);
+                            }
+                        }
+                    }
 
                     JSONObject dayJson = new JSONObject();
                     dayJson.put("weekNum", 0);
@@ -1266,8 +1296,7 @@ public class ScheduleManager {
                     dayJson.put("dateStr", dStr);
                     dayJson.put("title", RU_DAYS_FULL[dIdx] + " " + dStr);
                     dayJson.put("isOrange", todayStr.equals(dStr));
-                    dayLessons = mergeDuplicateLessons(dayLessons);
-                    dayJson.put("lessons", new JSONArray(dayLessons));
+                    dayJson.put("lessons", lessonsArr);
                     currentWeekDays.put(dStr, dayJson);
                     cal.add(Calendar.DAY_OF_MONTH, 1);
                 }
@@ -1277,6 +1306,7 @@ public class ScheduleManager {
                     for (JSONObject dObj : currentWeekDays.values()) arr.put(dObj);
                     semesterDaysArray = arr;
                 } else {
+                    Set<String> updatedDates = new HashSet<>();
                     for (int i = 0; i < semesterDaysArray.length(); i++) {
                         JSONObject existingDay = semesterDaysArray.optJSONObject(i);
                         if (existingDay != null) {
@@ -1285,7 +1315,13 @@ public class ScheduleManager {
                                 JSONObject updated = currentWeekDays.get(ds);
                                 updated.put("weekNum", existingDay.optInt("weekNum", 1));
                                 semesterDaysArray.put(i, updated);
+                                updatedDates.add(ds);
                             }
+                        }
+                    }
+                    for (Map.Entry<String, JSONObject> entry : currentWeekDays.entrySet()) {
+                        if (!updatedDates.contains(entry.getKey())) {
+                            semesterDaysArray.put(entry.getValue());
                         }
                     }
                 }
@@ -1495,18 +1531,20 @@ public class ScheduleManager {
                             JSONObject persistedRec = todayStr.equals(curDateStr)
                                 ? storage.findCheckedTodayRecord(todayStr, startTime, det.subject)
                                 : null;
-                            boolean htmlChecked = lowerRow.contains("вы присутствуете")
-                                        || lowerRow.contains("отмечен")
-                                        || lowerRow.contains("присутствует");
+                            boolean hasUpdateZan = trInner.toLowerCase(Locale.ROOT).contains("update_zan(");
+                            boolean htmlChecked = (!lowerRow.contains("не присутств") && (lowerRow.contains("вы присутствуете") || lowerRow.contains("присутствует")))
+                                        || (!lowerRow.contains("не отмечен") && lowerRow.contains("отмечен"));
                             boolean waitingT = !htmlChecked && raspId.isEmpty() && (
                                 lowerRow.contains("ждем начала")
                                 || lowerRow.contains("ждём начала")
+                                || lowerRow.contains("ожидайте начала")
                                 || lowerRow.contains("преподаватель не начал")
                                 || lowerRow.contains("занятие не начато")
                                 || lowerRow.contains("занятие не началось")
+                                || (hasUpdateZan && waitBtn.isEmpty())
                             );
                             boolean done = htmlChecked
-                                        || (!startedAt.isEmpty() && !waitingT)
+                                        || (!startedAt.isEmpty() && raspId.isEmpty() && !hasUpdateZan && !waitingT && !todayStr.equals(curDateStr))
                                         || persistedRec != null
                                         || (todayStr.equals(curDateStr) && (completedWindowsToday.contains(startTime) || (!raspId.isEmpty() && markedRaspIdsToday.contains(raspId))));
                             String finalCheckTime = persistedRec != null ? persistedRec.optString("time", "") : "";

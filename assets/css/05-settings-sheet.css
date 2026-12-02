@@ -718,3 +718,121 @@
 .send-btn:active {
   transform: scale(0.88);
 }
+
+.send-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
+.send-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+.send-error-banner-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.send-error-retry {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  background: var(--surface);
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.18s var(--spring-bounce);
+}
+
+.send-error-retry:active {
+  transform: scale(0.92);
+}
+
+/* ===== APPLE-STYLE DELETE CONFIRMATION DIALOG ===== */
+.confirm-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--backdrop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+.confirm-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.confirm-dialog {
+  width: 100%;
+  max-width: 310px;
+  padding: 20px 18px 16px;
+  border-radius: 22px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+  text-align: center;
+  transform: scale(0.92);
+  transition: transform 0.28s var(--spring);
+}
+
+.confirm-backdrop.open .confirm-dialog {
+  transform: scale(1);
+}
+
+.confirm-title {
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+
+.confirm-sub {
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.confirm-actions .full-btn {
+  height: 42px;
+  font-size: 14px;
+  border-radius: 13px;
+}
+
+.confirm-actions .full-btn.danger-solid {
+  background: var(--danger);
+  color: #ffffff;
+}

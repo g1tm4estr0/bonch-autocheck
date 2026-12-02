@@ -767,20 +767,27 @@ function openAccountSheet() {
       <button class="full-btn danger" id="logoutBtn">Выйти из аккаунта</button>
     `);
     $('logoutBtn').addEventListener('click', () => {
-      if (HAS_BRIDGE) {
-        try { window.AndroidBridge.logoutAccount(); } catch (e) {}
-      }
-      state.account = { loggedIn: false, name: '', group: '', email: '' };
-      state.autoCheckEnabled = false;
-      state.todayClasses = [];
-      state.semesterWeeks = {};
-      state.messages = [];
-      state.groupFiles = [];
-      state.diary = [];
-      SUBJECT_CATALOG = [];
-      renderAllViews();
-      closeSheet();
-      showToast('Вы вышли из аккаунта');
+      confirmDeleteAction({
+        title: 'Выйти из аккаунта?',
+        message: 'Автоотметка остановится, а локальный кеш расписания и сообщений будет очищен.',
+        confirmLabel: 'Выйти',
+        onConfirm: () => {
+          if (HAS_BRIDGE) {
+            try { window.AndroidBridge.logoutAccount(); } catch (e) {}
+          }
+          state.account = { loggedIn: false, name: '', group: '', email: '' };
+          state.autoCheckEnabled = false;
+          state.todayClasses = [];
+          state.semesterWeeks = {};
+          state.messages = [];
+          state.groupFiles = [];
+          state.diary = [];
+          SUBJECT_CATALOG = [];
+          renderAllViews();
+          closeSheet();
+          showToast('Вы вышли из аккаунта');
+        }
+      });
     });
   } else {
     openSheet(`

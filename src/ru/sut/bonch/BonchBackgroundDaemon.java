@@ -191,6 +191,7 @@ public class BonchBackgroundDaemon extends Service {
         }
 
         if ("send_message".equals(action) && intent != null) {
+            final String requestId = intent.getStringExtra("requestId");
             final String threadId = intent.getStringExtra("threadId");
             final String text = intent.getStringExtra("text");
             final String filePath = intent.getStringExtra("filePath");
@@ -198,7 +199,18 @@ public class BonchBackgroundDaemon extends Service {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    messageManager.sendReply(apiClient, storage, login, pass, threadId, text, filePath, fileName);
+                    if (login.isEmpty() || pass.isEmpty()) {
+                        storage.saveMessageSendStatus(requestId, "error", "Войдите в аккаунт lk.sut.ru в Настройках.");
+                        flushState();
+                        return;
+                    }
+                    boolean ok = messageManager.sendReply(apiClient, storage, login, pass, threadId, text, filePath, fileName);
+                    if (ok) {
+                        storage.saveMessageSendStatus(requestId, "ok", "");
+                    } else {
+                        String err = messageManager.getLastSendError();
+                        storage.saveMessageSendStatus(requestId, "error", err.isEmpty() ? "Не удалось отправить сообщение." : err);
+                    }
                     flushState();
                 }
             }).start();
@@ -217,6 +229,7 @@ public class BonchBackgroundDaemon extends Service {
         }
 
         if ("send_new_message".equals(action) && intent != null) {
+            final String requestId = intent.getStringExtra("requestId");
             final String adresatId = intent.getStringExtra("adresatId");
             final String adresatName = intent.getStringExtra("adresatName");
             final String title = intent.getStringExtra("title");
@@ -226,10 +239,21 @@ public class BonchBackgroundDaemon extends Service {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    messageManager.sendNewMessage(
+                    if (login.isEmpty() || pass.isEmpty()) {
+                        storage.saveMessageSendStatus(requestId, "error", "Войдите в аккаунт lk.sut.ru в Настройках.");
+                        flushState();
+                        return;
+                    }
+                    boolean ok = messageManager.sendNewMessage(
                         apiClient, storage, login, pass,
                         adresatId, adresatName, title, text, filePath, fileName
                     );
+                    if (ok) {
+                        storage.saveMessageSendStatus(requestId, "ok", "");
+                    } else {
+                        String err = messageManager.getLastSendError();
+                        storage.saveMessageSendStatus(requestId, "error", err.isEmpty() ? "Не удалось отправить сообщение." : err);
+                    }
                     flushState();
                 }
             }).start();

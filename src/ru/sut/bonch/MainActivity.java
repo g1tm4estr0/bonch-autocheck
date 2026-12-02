@@ -288,6 +288,10 @@ public class MainActivity extends Activity {
                 JSONObject authSt = storage.readJson(BonchBackgroundDaemon.FILE_AUTH_STATUS, "{}");
                 state.put("authState", authSt.optString("authState", ""));
                 state.put("authError", authSt.optString("authError", ""));
+                JSONObject msgSendSt = storage.readJson(AppStorage.FILE_MSG_SEND_STATUS, "{}");
+                state.put("msgSendReqId", msgSendSt.optString("requestId", ""));
+                state.put("msgSendStatus", msgSendSt.optString("status", ""));
+                state.put("msgSendError", msgSendSt.optString("error", ""));
                 state.put("daysMtime", storage.getFileMtime(AppStorage.FILE_SEMESTER_DAYS));
                 state.put("daysKey", storage.getFileVersionKey(AppStorage.FILE_SEMESTER_DAYS));
                 state.put("catMtime", storage.getFileMtime(AppStorage.FILE_SMART_CATALOG));
@@ -565,6 +569,113 @@ public class MainActivity extends Activity {
             svc.putExtra("action", "send_message");
             svc.putExtra("threadId", threadId);
             svc.putExtra("text", cleanText);
+            svc.putExtra("filePath", savedPath);
+            svc.putExtra("fileName", safeName);
+            sendDaemonIntent(svc);
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean sendMessageTracked(String requestId, String threadId, String text, String fileName, String base64Data) {
+            if (threadId == null || threadId.isEmpty()) {
+                storage.saveMessageSendStatus(requestId, "error", "Не указан диалог.");
+                return false;
+            }
+            String cleanText = text != null ? text.trim() : "";
+            String savedPath = "";
+            String safeName = (fileName != null && !fileName.trim().isEmpty())
+                ? fileName.trim().replaceAll("[\\\\/:*?\"<>|]", "_")
+                : "attachment";
+
+            if (base64Data != null && !base64Data.isEmpty()) {
+                try {
+                    byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                    if (bytes.length > 5 * 1024 * 1024) {
+                        storage.saveMessageSendStatus(requestId, "error", "Файл больше 5 МБ.");
+                        storage.addLog("Ошибка: файл больше 5 МБ");
+                        return false;
+                    }
+                    File tmp = new File(getCacheDir(), "upload_" + System.currentTimeMillis() + "_" + safeName);
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        fos.write(bytes);
+                    }
+                    savedPath = tmp.getAbsolutePath();
+                } catch (Exception e) {
+                    storage.saveMessageSendStatus(requestId, "error", "Не удалось подготовить файл.");
+                    storage.addLog("Ошибка подготовки файла: " + e.getMessage());
+                    return false;
+                }
+            }
+
+            if (cleanText.isEmpty() && savedPath.isEmpty()) {
+                storage.saveMessageSendStatus(requestId, "error", "Введите текст или прикрепите файл.");
+                return false;
+            }
+
+            storage.saveMessageSendStatus(requestId, "sending", "");
+            Intent svc = new Intent(MainActivity.this, BonchBackgroundDaemon.class);
+            svc.putExtra("action", "send_message");
+            svc.putExtra("requestId", requestId != null ? requestId : "");
+            svc.putExtra("threadId", threadId);
+            svc.putExtra("text", cleanText);
+            svc.putExtra("filePath", savedPath);
+            svc.putExtra("fileName", safeName);
+            sendDaemonIntent(svc);
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean sendNewMessageTracked(
+            String requestId,
+            String adresatId,
+            String adresatName,
+            String title,
+            String text,
+            String fileName,
+            String base64Data
+        ) {
+            if (adresatId == null || adresatId.trim().isEmpty() || "0".equals(adresatId.trim())) {
+                storage.saveMessageSendStatus(requestId, "error", "Выберите преподавателя.");
+                return false;
+            }
+            if (title == null || title.trim().isEmpty()) {
+                storage.saveMessageSendStatus(requestId, "error", "Укажите тему сообщения.");
+                return false;
+            }
+
+            String savedPath = "";
+            String safeName = (fileName != null && !fileName.trim().isEmpty())
+                ? fileName.trim().replaceAll("[\\\\/:*?\"<>|]", "_")
+                : "attachment";
+
+            if (base64Data != null && !base64Data.isEmpty()) {
+                try {
+                    byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                    if (bytes.length > 5 * 1024 * 1024) {
+                        storage.saveMessageSendStatus(requestId, "error", "Файл больше 5 МБ.");
+                        storage.addLog("Ошибка: файл больше 5 МБ");
+                        return false;
+                    }
+                    File tmp = new File(getCacheDir(), "newmsg_" + System.currentTimeMillis() + "_" + safeName);
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        fos.write(bytes);
+                    }
+                    savedPath = tmp.getAbsolutePath();
+                } catch (Exception e) {
+                    storage.saveMessageSendStatus(requestId, "error", "Не удалось подготовить файл.");
+                    storage.addLog("Ошибка подготовки файла: " + e.getMessage());
+                    return false;
+                }
+            }
+
+            storage.saveMessageSendStatus(requestId, "sending", "");
+            Intent svc = new Intent(MainActivity.this, BonchBackgroundDaemon.class);
+            svc.putExtra("action", "send_new_message");
+            svc.putExtra("requestId", requestId != null ? requestId : "");
+            svc.putExtra("adresatId", adresatId.trim());
+            svc.putExtra("adresatName", adresatName != null ? adresatName.trim() : "");
+            svc.putExtra("title", title.trim());
+            svc.putExtra("text", text != null ? text.trim() : "");
             svc.putExtra("filePath", savedPath);
             svc.putExtra("fileName", safeName);
             sendDaemonIntent(svc);
